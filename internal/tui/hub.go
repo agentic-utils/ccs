@@ -389,7 +389,6 @@ func (m model) tabRow(width int, l linksLayout) string {
 // tabHeader keeps the active tab visible. The window and its clickable
 // edges are identical for terminal users and the browser at this width.
 func (m model) tabHeader(width int) (string, []webTab) {
-	// Reserve the same cells for drawing and both clients' click targets.
 	warning := ""
 	if m.sessionScreen() {
 		if note := m.boardWarning(frameNow()); note != "" {
@@ -411,6 +410,14 @@ func (m model) tabHeader(width int) (string, []webTab) {
 		stops = append(stops, x)
 		x += len(tabSep)
 	}
+	// Reserve tab labels and warnings before adding the prefix. Both clients
+	// use the resulting offset for their clickable spans.
+	prefix := ""
+	if m.tabs != nil {
+		prefix = titlePrefix(width - max(0, x-len(tabSep)))
+	}
+	offset := ansi.StringWidth(prefix)
+	width -= offset
 	start, limit := 0, width
 	if active < len(tabs)-1 {
 		limit -= 2 // room for the next chevron and a space
@@ -426,7 +433,7 @@ func (m model) tabHeader(width int) (string, []webTab) {
 	x = 0
 	draw := func(id, label string) {
 		n := ansi.StringWidth(label)
-		spans = append(spans, webTab{From: m.linksTab, To: id, Start: x, End: x + n})
+		spans = append(spans, webTab{From: m.linksTab, To: id, Start: offset + x, End: offset + x + n})
 		if id == m.linksTab {
 			b.WriteString("\033[1;4m")
 		} else {
@@ -458,7 +465,7 @@ func (m model) tabHeader(width int) (string, []webTab) {
 		}
 		draw(tabs[i], ansi.Truncate(labels[i], max(room, 1), "…"))
 	}
-	return b.String() + warning, spans
+	return prefix + b.String() + warning, spans
 }
 
 // rowPlace is where row cur is among rows. The finished rows are counted

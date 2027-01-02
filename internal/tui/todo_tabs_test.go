@@ -82,7 +82,7 @@ func TestTodoHistoryLongList(t *testing.T) {
 
 func TestTodoStatusMouseAndBrowser(t *testing.T) {
 	m := openPop(fullListModel(t))
-	for _, w := range []int{40, 80, 190} {
+	for _, w := range []int{40, 60, 80, 100, 190} {
 		m.width, m.height = w, 24
 		for _, id := range []string{"list:todos", "list:todos:blocked", "list:todos:done", "list:todos:cancelled", "list:ideas"} {
 			if !slices.Contains(m.popTabs(), id) {

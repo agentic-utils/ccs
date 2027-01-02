@@ -79,7 +79,7 @@ func TestPRListSurfaces(t *testing.T) {
 						if !strings.Contains(strip2(title), want) || ansi.StringWidth(title) > w {
 							t.Fatalf("%d: %q", w, title)
 						}
-						if m.sessionScreen() && (!strings.Contains(strip2(title), "PRs 2") || m.tabAt(0) != tabPRs) {
+						if m.sessionScreen() && (!strings.Contains(strip2(title), "PRs 2") || m.tabAt(ansi.StringWidth(strings.Split(strip2(title), "PRs 2")[0])) != tabPRs) {
 							t.Fatal(title)
 						}
 					}

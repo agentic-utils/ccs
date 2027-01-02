@@ -95,7 +95,7 @@ read_before: changing todos and other lists, their MCP tools, notices, how they 
 - The tab is drawn and moved as the link tabs are (`linkTabBody`, `linksView`: filter box, cursor, n/N), `listHint` is its last line but the keys: `listChangeHint`, naming the child on a child's item, so whose it is shows with its heading scrolled off.
 - `Item.InProgress` records explicit starts. An assignment or a busy session alone leaves the item queued. Progress is a subset of open work and leaves the close, stall and nudge rules unchanged.
 - `listViewData` splits todos into queued, in progress and blocked work, including children, plus the session’s own done and cancelled items in reverse completion order. The keys use a colon, which custom list names cannot contain. Counts and rows share a snapshot. `readingTodo` and `followTodo` keep the reader on a task through reloads and tab switches.
-- `tabHeader` keeps the current tab visible. The terminal and web page use its cell ranges to handle clicks, including the arrows at the ends of a narrow header.
+- `tabHeader` keeps the current tab visible and offsets click targets by the width of the version prefix. The terminal and web page use its cell ranges to handle clicks, including the arrows at the ends of a narrow header.
 - Other lists keep closed items behind `▸ N finished` before the children’s items. Filtering searches them too.
 - Every open item, own or a child's, is always drawn in full, highlighted or not, and a closed one only while highlighted, else one line cut with … (see 1)
   - drawn in full is its text wrapped under itself after its lead (`itemLead`: box and id only, so the text starts within a few cells of the left edge)

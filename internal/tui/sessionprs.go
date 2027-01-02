@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -88,7 +89,11 @@ func (m *model) startPRTab() tea.Cmd {
 	return m.prRest()
 }
 func (m model) tabsTitle() string {
-	return m.withHelp(m.tabRow(m.width, linksLayout{}) + m.sortLabel() + " · " + strings.TrimSpace(m.tabs.name))
+	title := m.tabRow(m.width, linksLayout{})
+	if room := m.width - ansi.StringWidth(title); room >= 5 {
+		title += ansi.Truncate(m.sortLabel()+" · "+strings.TrimSpace(m.tabs.name), room, "…")
+	}
+	return m.withHelp(title)
 }
 func (m model) screenPR(r screenRow) github.PRRow {
 	p, _ := m.boardRow(r.url)

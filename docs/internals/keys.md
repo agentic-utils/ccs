@@ -139,7 +139,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 ## The title row and chord hints
 
-- `topLine` shows the version, count of listed sessions and notices. Settings give way to help, and help to warnings. The first typed character replaces the title with search. Prompts use the same row.
+- `titlePrefix` starts the main list, ^O, ^Y and ^G with `ccs · version · ` at column zero. If counts, tabs or warnings need the space, omit the version first, then the name. `topLine` shows the version, count of listed sessions and notices. Settings give way to help, and help to warnings. The first typed character replaces the title with search. Prompts use the same row.
 - Keep settings out of the header except the way back from real pane and hidden list, and the running phone service. A hidden list (`^T C list off`) shows too, as the way back.
 - What waits on you is counted after `^Y`: the sessions, or, with none, the PRs it lists (`needsPRs`).
 - An error or note over the list is wrapped to at most `errorRowsMax` rows (`errorLines`, which `listLayout` counts), since a failure's end is often the command that puts it right.

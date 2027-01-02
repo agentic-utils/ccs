@@ -910,6 +910,7 @@ func Main(v string) {
 	stopActiveRun(3 * time.Second)  // a ! command never outlives this ccs (quit, error or an update's restart)
 	stopReorgRun()                  // nor a reorg's planning call
 	stopPreview()                   // a preview started from ^T V W lives only as long as this ccs
+	documents.stop()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)

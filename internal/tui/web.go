@@ -795,6 +795,9 @@ func (m model) webLinkFocus(base string) string {
 		i := min(max(m.linksCursor, 0), len(rows)-1)
 		row := rows[i]
 		fmt.Fprintf(h, "%d %q %q %t", i, row.from, row.url, row.disclosure)
+		if row.docID != "" {
+			fmt.Fprintf(h, " document %q %t", row.docID, row.disabled)
+		}
 		if row.item != nil {
 			it := row.item.item
 			fmt.Fprintf(h, " task %d %d", it.ID, it.Created.UnixNano())

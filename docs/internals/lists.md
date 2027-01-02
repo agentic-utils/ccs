@@ -114,3 +114,23 @@ read_before: changing todos and other lists, their MCP tools, notices, how they 
 - one taller than the list's rows (`overflows`) scrolls within itself: `linksSub` is how far, the view starting there, ↑/↓ and the wheel (`moveLinks` by one) moving it before the cursor, which resets it, as do a new filter, a tab switch, a click on another row and a scrollbar click off it (`scrollLinksTo`).
 - A blocked open item's box is in `blockedColour` (`itemBox`, `palBlocked`), and it says so in words, so it reads without colour too: drawn in full by its `blocked by` line alone, in one line (the Todos block, a row's `text`, which the filter reads) by `blockedTag`, `blocked · ` before its text
 - `listTabCount` (own open plus children's open) is its tab's count, the same meaning as the PRs tab's
+
+## Documents in ^O
+
+The read-only Documents tab shares the popup's filtering and navigation.
+It groups descendants through `ParentsFile.Descendants`, matches owners by
+session ID or verified clear, and binds browser focus to the document ID and
+availability. A custom list called documents remains a separate list.
+
+`internal/sessions/documents.go` stores declarations in `documents.json`
+beside lists.json under a separate lock. Only the calling session can add
+or drop its declarations. Resolve symlinks once on add, check the extension
+before and after resolution, and return the stored path. For every subsequent
+open, walk from the root using directory descriptors and no-follow at each
+component. Check and read the same regular file descriptor. A replacement
+regular file is allowed so editors can save by rename.
+
+Check on opening ^O, on live scans while open and on periodic agent scans.
+Record the first observed absence and prune after 30 days of absence.
+An unsafe replacement or a permission error disables opening without
+counting as absence. See [the viewer](web.md#documents).

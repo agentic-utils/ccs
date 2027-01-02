@@ -2775,6 +2775,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyRestored(msg)
 
 	case liveMsg:
+		if msg.documents != nil {
+			m.refreshDocuments(*msg.documents)
+		}
 		m.expireUndos(time.Now())
 		if m.newUnknownLive(msg.live) {
 			m.agentsSoon = true // perhaps a claude --bg: say so without waiting a minute

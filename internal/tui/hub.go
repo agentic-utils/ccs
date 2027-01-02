@@ -84,6 +84,7 @@ func (m *model) openPopup() {
 	default:
 		m.reloadLists()
 		m.listPop = newListPopup(o)
+		m.loadDocuments()
 	}
 	m.linksOpen, m.linksTab = true, ""
 	tabs := m.popTabs()
@@ -148,7 +149,7 @@ func (m model) popTabs() []string {
 			out = append(out, tabListPrefix+n)
 		}
 	}
-	for _, k := range []string{tabDecisions, tabLinks, tabArtifacts} {
+	for _, k := range []string{tabDocuments, tabDecisions, tabLinks, tabArtifacts} {
 		if t := m.linkTabs[k]; t != nil && len(t.items) > 0 {
 			out = append(out, k)
 		}
@@ -298,6 +299,10 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			break
 		}
+		if m.linksTab == tabDocuments {
+			m.openDocumentRow(m.linksCursor, stats.Key)
+			return m, nil
+		}
 		if m.linksTab == tabDecisions {
 			m.openTabDecision()
 			return m, nil
@@ -334,7 +339,7 @@ func (m *model) clearLinksFilter() {
 			// Rebuilding the unfiltered list creates fresh detail pointers.
 			return l.item.source == was.item.source && l.item.item.ID == was.item.item.ID && l.item.item.Created.Equal(was.item.item.Created)
 		}
-		return l.url == was.url && l.text == was.text && l.from == was.from && l.item == was.item && l.dec == was.dec
+		return l.docID == was.docID && l.url == was.url && l.text == was.text && l.from == was.from && l.item == was.item && l.dec == was.dec
 	})
 	if at < 0 {
 		m.linksNavigating = false

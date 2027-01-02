@@ -1531,6 +1531,8 @@ func openLinkCmd(u string) tea.Cmd {
 // a group (a list's items or the PRs from one child) come under a heading of
 // their own naming it and counting its groupN items.
 type linkItem struct {
+	docID                    string
+	disabled                 bool
 	disclosure               bool
 	url, text, from, section string
 	group                    string           // the child's name, "(closed)" after it when it isn't running
@@ -2083,6 +2085,10 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		// Arrow keys should continue from the clicked row, even if it
 		// was already highlighted while the filter still had focus.
 		m.linksNavigating = true
+		if m.linksTab == tabDocuments {
+			m.openDocumentRow(d, stats.Mouse)
+			return m
+		}
 		if l.full[d] != nil && l.start+r-l.first[d] == l.linkLine[d] {
 			stats.Record("tui.link_open", stats.Mouse)
 			if d != l.cur {
@@ -2135,7 +2141,7 @@ func (m model) linkTabBody(l linksLayout) string {
 				addr = transcript.CleanText(p) // where enter reveals it, %20 decoded
 			}
 			row = text
-			if plain := ansi.Strip(text); !it.disclosure && !list && plain != addr && plain != it.url && !transcript.PRURL.MatchString(it.url) {
+			if plain := ansi.Strip(text); it.docID == "" && !it.disclosure && !list && plain != addr && plain != it.url && !transcript.PRURL.MatchString(it.url) {
 				row += " \033[90m" + addr + "\033[39m"
 			}
 			row = ansi.Truncate(row, width-2, "…")
@@ -2181,6 +2187,9 @@ func (m model) linkTabBody(l linksLayout) string {
 	}
 	if m.linksTab == tabDecisions {
 		return b.String() + m.decisionTabFoot(l)
+	}
+	if m.linksTab == tabDocuments && (cur >= len(shown) || shown[cur].disabled) {
+		return b.String() + "\n" + m.popHints("↑↓", "move")
 	}
 	b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open"))
 	return b.String()

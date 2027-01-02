@@ -312,3 +312,33 @@ func TestBrowserTabStartsDiffRead(t *testing.T) {
 		t.Fatal("browser click must fetch the diff without another key")
 	}
 }
+
+func TestShortPRDetailsOnDescription(t *testing.T) {
+	m := openPage(t, longPage(boardReady, 2, 8), 80, 20)
+	p := m.prs[boardReady]
+	p.HeadRef, p.BaseRef = "feature", "main"
+	p.Watched = nil
+	p.Failing = []string{"one", "two", "three", "four", "five"}
+	m.prs[boardReady] = p
+	m.prsGen++
+	if pageRow(m, "feature → main") >= 0 {
+		t.Fatal("fixture must move details off conversation")
+	}
+	m = tap(t, m, runes("d"))
+	check := func(lines []string) {
+		text := strip2(strings.Join(lines, "\n"))
+		a, b, c := strings.Index(text, "failing five"), strings.Index(text, "feature → main"), strings.Index(text, "described 1")
+		if a < 0 || b <= a || c <= b || !strings.Contains(text, "link ") {
+			t.Fatal(text)
+		}
+	}
+	check(m.pageView(m.prPaneWidth(), m.prBodyRows()).desc)
+	s := m.webSnapshot(webSnapReq{force: true, topCols: 80, listCols: 30, paneCols: 48, rows: 20})
+	for _, part := range s.screen.parts {
+		if part.name == partDesc {
+			check(part.lines)
+			return
+		}
+	}
+	t.Fatal("no description in browser")
+}

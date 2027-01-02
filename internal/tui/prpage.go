@@ -17,17 +17,18 @@ import (
 // prPageCache is the page drawn for one key, so a frame redrawn for anything
 // else renders no markdown.
 type prPageCache struct {
-	more    string
-	key     string
-	url     string // the PR, "" until its page has been read
-	title   []string
-	status  []string // the status alone, for a pane with no room for every fact
-	facts   []string // every fact, the status among them
-	desc    []string
-	act     []string
-	targets map[int]activityTarget
-	starts  []int // the activity line each entry starts on
-	ids     []string
+	compactDesc []string // checks, unpinned details, then the body
+	more        string
+	key         string
+	url         string // the PR, "" until its page has been read
+	title       []string
+	status      []string // the status alone, for a pane with no room for every fact
+	facts       []string // every fact, the status among them
+	desc        []string
+	act         []string
+	targets     map[int]activityTarget
+	starts      []int // the activity line each entry starts on
+	ids         []string
 	// the resolved thread whose own line is on each activity line that has one
 	resolved map[int]string
 }
@@ -139,7 +140,7 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 		}
 	}
 	jobs := p.FailedJobs()
-	var cells []factCell
+	var cells, unpinned []factCell
 	for _, n := range m.pageNotes(linkItem{url: sc.sel}, p, page, busy) {
 		if n.label == "title" || n.label == "pr" { // over this, in the pane's heading
 			continue
@@ -147,7 +148,9 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 		n := n
 		cell := factCell{ansi.StringWidth(n.label + " " + n.value), func(w int) []string { return n.lines("", w, open) }}
 		cells = append(cells, cell)
-		if n.label == "status" {
+		if n.label != "status" {
+			unpinned = append(unpinned, cell)
+		} else {
 			c.status = append(c.status, factLines([]factCell{cell}, width-2)...)
 			for i, job := range jobs {
 				j := job
@@ -186,6 +189,9 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 		return c
 	}
 	c.url = page.URL
+	checks := len(c.desc)
+	c.compactDesc = append(slices.Clone(c.desc), factLines(append(unpinned, link), width-2)...)
+	c.compactDesc = append(c.compactDesc, "")
 	page.Body = prBodyText(page.Body)
 	if strings.TrimSpace(page.Body) == "" {
 		c.desc = append(c.desc, gutter(" ", "\033[90mno description\033[0m"))
@@ -194,6 +200,7 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 			c.desc = append(c.desc, underGutter(" ", l))
 		}
 	}
+	c.compactDesc = append(c.compactDesc, c.desc[checks:]...)
 	m.drawActivity(c, page, width)
 	return c
 }
@@ -310,14 +317,17 @@ func (m model) pageView(width, rows int) prPageView {
 		title[prTitleRows-1] = ansi.Truncate(title[prTitleRows-1], width-4, "") + "…"
 	}
 	if c.url == "" { // nothing read yet
-
 		head := append(slices.Clone(c.title), c.facts...)
 		head = append(head, "", " \033[90mreading its description and activity…\033[0m")
 		return prPageView{head: head[:min(len(head), rows)]}
 	}
 	v := prPageView{head: slices.Clone(title)}
+	compact := len(title)+len(c.facts)+4 > rows
 	if m.showingDescription() {
 		v.desc = c.desc
+		if compact {
+			v.desc = c.compactDesc
+		}
 		v.descRows = max(rows-len(title)-1, 0)
 		sc.descScroll = min(max(sc.descScroll, 0), max(len(v.desc)-v.descRows, 0))
 		v.descAt = sc.descScroll
@@ -325,7 +335,7 @@ func (m model) pageView(width, rows int) prPageView {
 		return v
 	}
 	facts := c.facts
-	if len(title)+len(facts)+4 > rows {
+	if compact {
 		facts = c.status
 		if c.more != "" {
 			facts = append(slices.Clone(facts), gutter(" ", c.more))

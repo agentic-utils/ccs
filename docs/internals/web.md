@@ -82,3 +82,26 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - An untouched empty textarea can receive a draft from another tab while focused. After a local edit, even deleting everything, focus protects the edit.
 - A delayed send or image upload cannot reselect its original session. A rejected upload is removed.
 - Count queued and active uploads per session from the paste or drop. Enter waits for another keypress so it cannot submit partial text. The image reply carries only the new marker because the draft may have changed and a command starts with the internal error prefix.
+
+## Documents
+
+The Documents tab opens a separate listener in `document_page.go` on
+127.0.0.1 at a random port. It starts on first use and closes on TUI exit.
+It uses `webServer.strip` with its own token and the same `webLocalHost`
+check. Its only handler accepts GET for a declared ID and its `?stamp`.
+It has no interactive UI, session or file tree routes. Keep tokens out of
+logs and the interactive page's snapshots.
+
+The visible page polls once a second. The stamp covers title and contents
+so even a save with the same size and timestamp reloads the page. A missing
+file clears the page. A returning file triggers a reload. Goldmark's
+`documentRenderer` escapes both raw HTML node types and overrides images,
+links and autolinks. The page allows only its own nonced script and style
+and same-origin fetches. Keep the CSP and no-referrer policy when changing
+the template.
+
+An update passes `DocumentAddr` and `DocumentToken` through `uiState` so
+the next process can rebind the same loopback address. After about five
+seconds of failed polls the page warns that updates have stopped and keeps
+the last rendering visible. Successful polls clear the warning. Table
+alignment uses HTML align attributes because the CSP blocks inline styles.

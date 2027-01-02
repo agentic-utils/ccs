@@ -900,6 +900,9 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	if name == "log_decision" {
 		return logDecisionCall(raw, time.Now())
 	}
+	if name == "document_add" || name == "document_drop" {
+		return documentCall(name, raw)
+	}
 	if isListTool(name) {
 		return listCall(name, raw, time.Now())
 	}

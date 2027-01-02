@@ -11,6 +11,7 @@ require (
 	github.com/charmbracelet/x/term v0.2.1
 	github.com/mattn/go-runewidth v0.0.16
 	github.com/muesli/termenv v0.16.0
+	github.com/yuin/goldmark v1.8.8
 	golang.org/x/net v0.55.0
 	golang.org/x/sys v0.45.0
 	rsc.io/qr v0.2.0

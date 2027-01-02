@@ -523,10 +523,11 @@ type model struct {
 	acctMsg    string // outcome of the last list/switch/add, shown in the popup
 	acctMissed string // action failed after the popup closed, keep until the next dismissal
 
-	lastMouse   time.Time  // when the last mouse report arrived, to spot split ones
-	linkPending string     // a clicked link, opened by Update (handleMouse can't return a command)
-	copyPending string     // text a drag selected, copied by Update (handleMouse can't return a command)
-	sel         previewSel // a drag selecting the preview's text (selection.go)
+	lastMouse       time.Time // when the last mouse report arrived, to spot split ones
+	documentPending tea.Cmd
+	linkPending     string     // a clicked link, opened by Update (handleMouse can't return a command)
+	copyPending     string     // text a drag selected, copied by Update (handleMouse can't return a command)
+	sel             previewSel // a drag selecting the preview's text (selection.go)
 
 	// Resumes still starting in a tab, with no session file yet (the live
 	// tick's sessions.ResumesStarting): Enter focuses their tab.
@@ -2762,7 +2763,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ask {
 			m.agentsAt, m.agentsSoon = time.Now(), false
 		}
-		return m, tea.Batch(m.savedBoardCmd(), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
+		return m, tea.Batch(m.savedBoardCmd(), m.documentTick(ask), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
 
 	case heldMsg:
 		m.applyHeld(msg)
@@ -2793,6 +2794,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case restoredMsg:
 		return m, m.applyRestored(msg)
 
+	case documentsMsg:
+		m.refreshDocuments(msg)
+		return m, nil
 	case liveMsg:
 		m.expireUndos(time.Now())
 		if m.newUnknownLive(msg.live) {
@@ -3279,6 +3283,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		m.lastMouse = time.Now()
 		m = m.handleMouse(msg)
+		if cmd := m.documentPending; cmd != nil {
+			m.documentPending = nil
+			return m, cmd
+		}
 		if u := m.linkPending; u != "" {
 			m.linkPending = ""
 			return m, openLinkCmd(u)
@@ -3966,7 +3974,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.openPopup()
-			return m, tea.Batch(m.decisionsCmd(), m.startPRTab())
+			return m, tea.Batch(m.documentsCmd(), m.decisionsCmd(), m.startPRTab())
 		}
 		if msg.String() == "ctrl+g" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.all_prs", stats.Key)

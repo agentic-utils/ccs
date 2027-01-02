@@ -813,6 +813,11 @@ func Main(v string) {
 		var state uiState
 		if json.Unmarshal([]byte(saved), &state) == nil {
 			m.restore(state)
+			if state.DocumentAddr != "" {
+				if _, err := documents.start(state.DocumentAddr, state.DocumentToken); err != nil {
+					m.note("Reopen documents from ^O to reconnect")
+				}
+			}
 		}
 	}
 	m.livePIDs = <-livePIDsCh
@@ -910,6 +915,7 @@ func Main(v string) {
 	stopActiveRun(3 * time.Second)  // a ! command never outlives this ccs (quit, error or an update's restart)
 	stopReorgRun()                  // nor a reorg's planning call
 	stopPreview()                   // a preview started from ^T V W lives only as long as this ccs
+	docAddr, docToken := documents.stop()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -920,6 +926,7 @@ func Main(v string) {
 		env := os.Environ()
 		ui := final.uiState()
 		ui.WebAddr, ui.WebToken = webAddr, webTok
+		ui.DocumentAddr, ui.DocumentToken = docAddr, docToken
 		if state, err := json.Marshal(ui); err == nil {
 			env = append(env, restoreEnv+"="+string(state))
 		}

@@ -15,14 +15,15 @@ var sessionSections = []string{"ready", "needs you", "waiting", "draft", "done"}
 
 // Keep the parent screen intact while browsing a session's tabs.
 type sessionTabs struct {
-	parent, screen *prScreen
-	needs          *needsScreen
-	name, id       string
-	rows           []screenRow
-	marks          map[string]bool
-	boardFailed    bool // the latest board answer arrived during this visit and failed
-	oldest         bool
-	diff           bool
+	scanningDocs, wantDocs bool
+	parent, screen         *prScreen
+	needs                  *needsScreen
+	name, id               string
+	rows                   []screenRow
+	marks                  map[string]bool
+	boardFailed            bool // the latest board answer arrived during this visit and failed
+	oldest                 bool
+	diff                   bool
 }
 
 func (m model) sessionScreen() bool { return m.tabs != nil && m.linksOpen && m.linksTab == tabPRs }
@@ -72,9 +73,9 @@ func (m *model) sessionFromPR() tea.Cmd {
 		return nil
 	}
 	if m.sessionScreen() && m.prListed(u) {
-		return tea.Batch(m.decisionsCmd(), m.selectPR(u))
+		return tea.Batch(m.documentsCmd(), m.decisionsCmd(), m.selectPR(u))
 	}
-	return tea.Batch(m.decisionsCmd(), m.startPRTab())
+	return tea.Batch(m.documentsCmd(), m.decisionsCmd(), m.startPRTab())
 }
 
 func (m *model) startPRTab() tea.Cmd {

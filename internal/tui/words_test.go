@@ -53,8 +53,8 @@ func TestANoteGoesWithTheNextChord(t *testing.T) {
 		t.Fatalf("^T W says why it can't: %q", m.errorMsg)
 	}
 	press("ctrl+t")
-	if m.errorMsg == "" {
-		t.Error("the prefix alone does nothing yet")
+	if m.errorMsg != "" {
+		t.Error("the next key clears the short note")
 	}
 	press("l", "right", "esc")
 	if m.errorMsg != "" {

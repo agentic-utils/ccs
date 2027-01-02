@@ -94,7 +94,7 @@ func TestPRListSurfaces(t *testing.T) {
 					t.Fatal(snap.top)
 				}
 			}
-			m.prActNote = "saved"
+			m.prActNote, m.prActBad = "failed", true
 			h := m.sideRows()
 			m.prActNote = ""
 			if m.sideRows() <= h {

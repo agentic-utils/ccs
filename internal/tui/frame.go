@@ -212,6 +212,9 @@ func (m model) driftSig() uint64 {
 	num(int64(m.tasksGen))
 	str(m.errorMsg)
 	str(m.noteMsg)
+	num(int64(m.brief.generation))
+	str(m.prActNote)
+	flag(m.prActBad)
 
 	if s := m.needs; s != nil {
 		str(s.sel)
@@ -219,6 +222,7 @@ func (m model) driftSig() uint64 {
 		flag(m.prScr.pane)
 		str(s.inFor)
 		str(s.note)
+		flag(s.noteBad)
 		for _, r := range s.rows {
 			str(r.Key())
 			num(int64(r.Group))

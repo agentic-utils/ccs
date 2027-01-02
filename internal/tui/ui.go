@@ -165,12 +165,13 @@ type model struct {
 	launchInput     textinput.Model
 	formRevision    uint64 // launch or decision correction edited, retried or reopened
 	formTyping      webTyping
-	launchName      string                        // the name typed at step 2
-	launchAgents    []launchAgent                 // ^X N's agents: those on PATH when it opened
-	launchAgentIdx  int                           // the one chosen, in launchAgents
-	launchAgent     string                        // the agent ^X N last started (launch_agent), "" for Claude
-	launchCwd       string                        // where it starts: the selected session's folder
-	errorMsg        string                        // Show deletion/prune errors
+	launchName      string        // the name typed at step 2
+	launchAgents    []launchAgent // ^X N's agents: those on PATH when it opened
+	launchAgentIdx  int           // the one chosen, in launchAgents
+	launchAgent     string        // the agent ^X N last started (launch_agent), "" for Claude
+	launchCwd       string        // where it starts: the selected session's folder
+	errorMsg        string        // Show deletion/prune errors
+	brief           briefClock
 	noteMsg         string                        // errorMsg set by note(): information, not an error, so not red
 	preview         *previewCache                 // memoised preview lines for the selected conversation
 	peerNotes       *peerLabelCache               // memoised peerLabels for the selected conversation
@@ -563,13 +564,14 @@ const errorRowsMax = 5
 // them.
 func (m model) errorLines(width int) []string {
 	var lines []string
-	width = max(width-3, 4)
 	msg := m.errorMsg
-	if m.heldNoteShown && msg == m.heldNote && msg == m.noteMsg {
-		// Successful receipts get one row even after a resize. Failures
-		// and notes that need action still wrap below.
-		msg = ansi.Truncate(strings.Join(strings.Fields(msg), " "), width, "…")
+	if msg != "" && msg == m.noteMsg && m.prScr == nil {
+		m.width = width
+		if _, b := m.briefLine(); b.source == listBrief {
+			msg = ""
+		}
 	}
+	width = max(width-3, 4)
 	for _, w := range strings.Fields(msg) { // only at spaces: wrapPlain would break a command's --flag
 		if n := len(lines); n > 0 && ansi.StringWidth(lines[n-1]+" "+w) <= width {
 			lines[n-1] += " " + w
@@ -2263,6 +2265,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if check {
 		before = m.driftSig()
 	}
+	switch v := msg.(type) {
+	case tea.KeyMsg:
+		m.dismissBrief(m.timedBrief())
+	case briefExpired:
+		if v != m.brief.generation || m.blurred || m.brief.note.text == "" {
+			return m, nil
+		}
+		if b := m.timedBrief(); b == m.brief.note {
+			m.dismissBrief(b)
+		}
+	}
 	wasIdle := m.idle()
 	selBefore, queryBefore := m.selectedSession(), m.textInput.Value()
 	res, cmd := m.update(msg)
@@ -2418,6 +2431,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if _, saved := msg.(savedBoardMsg); !saved {
 		if pr := n.prCmd(); pr != nil {
 			cmd = tea.Batch(cmd, pr)
+		}
+	}
+	if changed {
+		if timer := n.syncBrief(frameNow()); timer != nil {
+			cmd = tea.Batch(cmd, timer)
 		}
 	}
 	if hd := n.drawBorrowHeader(); hd != nil {
@@ -5328,6 +5346,9 @@ func titlePrefix(room int) string {
 }
 
 func (m model) topLine() string {
+	if line, _ := m.briefLine(); line != "" {
+		return line
+	}
 	width := m.width
 	switch {
 	case m.resizing:
@@ -5352,7 +5373,12 @@ func (m model) topLine() string {
 		prefix, hint, count := m.searchRowParts()
 		return prefix + hint + "\033[90m" + count + "\033[0m"
 	}
-	// Title line with help right-aligned
+	title, toggles := m.mainHeading()
+	title = titlePrefix(width-ansi.StringWidth(title)) + title
+	return headerLine(width, title+"\033[90m"+m.refreshNote()+"\033[0m", toggles)
+}
+
+func (m model) mainHeading() (string, []string) {
 	note := ""
 	if transcript.WorkerPanicked.Load() {
 		note += " · internal error, logged to " + transcript.WorkerPanicLog()
@@ -5430,8 +5456,7 @@ func (m model) topLine() string {
 	}
 	title := fmt.Sprintf("\033[90msessions %d\033[0m", len(m.filtered))
 	title += "\033[33m" + status + "\033[0m\033[90m" + note + "\033[0m"
-	title = titlePrefix(width-ansi.StringWidth(title)) + title
-	return headerLine(width, title+"\033[90m"+m.refreshNote()+"\033[0m", toggles)
+	return title, toggles
 }
 
 // viewScreen draws the current screen: the session list, or the PR
@@ -6255,6 +6280,7 @@ func editBoxKey(in textinput.Model, msg tea.Msg, chat *model) (textinput.Model, 
 
 // note shows msg in the error row, plainly: something to know, not a failure.
 func (m *model) note(msg string) {
+	m.brief = briefClock{generation: m.brief.generation + 1}
 	m.errorMsg, m.noteMsg = msg, msg
 }
 

@@ -142,7 +142,8 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - `titlePrefix` starts the main list, ^O, ^Y and ^G with `ccs · version · ` at column zero. If counts, tabs or warnings need the space, omit the version first, then the name. `topLine` shows the version, count of listed sessions and notices. Settings give way to help, and help to warnings. The first typed character replaces the title with search. Prompts use the same row.
 - Keep settings out of the header except the way back from real pane and hidden list, and the running phone service. A hidden list (`^T C list off`) shows too, as the way back.
 - What waits on you is counted after `^Y`: the sessions, or, with none, the PRs it lists (`needsPRs`).
-- An error or note over the list is wrapped to at most `errorRowsMax` rows (`errorLines`, which `listLayout` counts), since a failure's end is often the command that puts it right.
+- A short note replaces the refresh text, then help and the version if needed. A query keeps its filter hint and count. The note must fit in full.
+- An error or longer note over the list is wrapped to at most `errorRowsMax` rows (`errorLines`, which `listLayout` counts), since a failure's end is often the command that puts it right.
 - While ^X or ^T waits for its second key (`chording()`), `chordHint` replaces the shared top row (and the top of the list, when it needs more rows) with the prefix and every key of `chordXPairs` or `chordTPairs` and what it does, no on/off toggles (beside a borrowed pane, ^T P, the whole hint goes in the band at its width, `borrowBandLines`)
 - add a new chord there as well as to `shortcuts()`
 

@@ -2,6 +2,8 @@
 
 If ccs offers to set up an orchestrator, that’s a Claude Code session that starts and tracks other sessions for you. Press Esc to skip setup. You can return with `Ctrl+T O`.
 
+Short confirmations appear in the top line for five seconds or until the next key. The countdown pauses while the terminal is out of focus. Errors and longer messages keep their own lines. In the PR views, selecting a PR still shows its saved outcome and any undo action.
+
 Type to search, or start with a query like `ccs shrink table`. The first character replaces the title with your query and the match count. Clear the query to restore the title. Click the top line to return to search from a message box. The search cursor appears with the first character.
 
 - Every word has to be there, in any order, in one message or in the session's name. Case doesn't matter, and a word is found from its start: `repo` finds `report`, `port` doesn't.

@@ -37,7 +37,7 @@ var actionKeys = map[string][]string{
 	"^X W":      {"ctrl+x", "w"},
 	"^X X":      {"ctrl+x", "x"},
 	"^X Y":      {"ctrl+x", "y"},
-	"^X B":      {"ctrl+x", "b"},
+	"^X B":      {"ctrl+x", "b"}, // message history or send a decision back
 	"^T C":      {"ctrl+t", "c"},
 	"^T D":      {"ctrl+t", "d"},
 	"^T E":      {"ctrl+t", "e"},

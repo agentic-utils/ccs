@@ -107,7 +107,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 ## Focused panes
 
 - A focused pane is like a popup: it owns the keyboard and takes single keys of its own.
-- ^G, ^Y on a PR and ^O’s PRs tab share `prScreenKey`. / filters, o opens GitHub, f flips conversation and diff, Enter or → enters the pane and ← returns. Tab and Shift+Tab change tabs in ^O and flip views on PRs elsewhere. ^O narrows ^G to the selected session and ^Y to the PR owner.
+- ^G, ^Y on a PR and ^O’s PRs tab share `prScreenKey`. / filters, o opens GitHub, f cycles through conversation, description and diff, Enter or → enters the pane and ← returns. Tab and Shift+Tab change tabs in ^O and flip views on PRs elsewhere. ^O narrows ^G to the selected session and ^Y to the PR owner.
 - The needs-you screen (^Y) is the same screen: on a PR's row every key is the PR screen's; on a session's, ↑↓ j k ^P ^N / g G move, b ^D ^U read its conversation, and Enter or → gives its question or message box the keys.
 - keys that read the right pane without moving the list (b, ^D, ^U, n, p, ], [, t, d, Tab) work whether the list or the pane has the keys (Space pages only in the pane: on the list it marks, as in ^O), as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub from a box Enter sends.
 - ↑/↓, ^P/^N, the wheel, a link or a click on its row only show a held prompt (`enter answer`), and the list keeps the keyboard, as on ^Y. Its menu takes keys once you go in: Enter, → or a click on it, or Tab, Shift+Tab and auto-select landing there (`landOn`).

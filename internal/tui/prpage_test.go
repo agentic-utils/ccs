@@ -62,55 +62,43 @@ func wheel(m model, y int, down bool) model {
 	return res.(model)
 }
 
-// The description and the activity are two sections, each under its heading;
-// scrolling moves the activity and leaves the description where it is.
-func TestPRPageDescriptionStaysWhileActivityScrolls(t *testing.T) {
-	m := openPage(t, longPage(boardReady, 3, 60), 190, 53)
-	d, a := pageRow(m, "description · by alice"), pageRow(m, "activity · newest first")
-	if d < 0 || a < d {
-		t.Fatalf("two headings, the description first: %d %d\n%s", d, a, strip2(m.View()))
-	}
-	if first := pageRow(m, "remark 60"); first < a || pageRow(m, "remark 59") < first {
-		t.Fatalf("newest first under the activity's heading:\n%s", strip2(m.View()))
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	for i := 0; i < 4; i++ {
-		m, _ = key(m, runes(" "))
-	}
-	if pageRow(m, "remark 60 ") >= 0 || pageRow(m, "remark 60\n") >= 0 || m.prScr.pageScroll == 0 {
-		t.Errorf("the activity scrolled")
-	}
-	if pageRow(m, "description · by alice") != d || pageRow(m, "described 1") != d+1 || pageRow(m, "activity · newest first") != a {
-		t.Errorf("the description and both headings stay put:\n%s", strip2(m.View()))
-	}
-}
-
-// A short description takes only the rows it needs; a long one is capped,
-// says there is more, and leaves the activity room.
-func TestPRPageDescriptionIsCapped(t *testing.T) {
-	m := openPage(t, longPage(boardReady, 2, 60), 190, 53)
-	if d, a := pageRow(m, "description · by"), pageRow(m, "activity ·"); a != d+4 { // two lines, a blank row
-		t.Errorf("a short one takes its two rows: %d to %d\n%s", d, a, strip2(m.View()))
-	}
-	if pageRow(m, "d opens it") >= 0 {
-		t.Error("nothing more to open")
-	}
-	for _, size := range [][2]int{{190, 53}, {120, 40}, {80, 24}} {
+func TestPRPageTabs(t *testing.T) {
+	for _, size := range [][2]int{{190, 54}, {100, 32}, {80, 24}} {
 		m := openPage(t, longPage(boardReady, 90, 60), size[0], size[1])
-		v := strip2(m.View())
-		if n := len(strings.Split(v, "\n")); n > size[1] {
-			t.Errorf("%v: %d rows", size, n)
+		if pageRow(m, "described 1") >= 0 || pageRow(m, "remark 60") < 0 {
+			t.Fatal("expected only activity")
 		}
-		if pageRow(m, "described 1") < 0 || pageRow(m, "d opens it") < 0 || pageRow(m, "remark 60") < 0 || pageRow(m, "remark 59") < 0 {
-			t.Errorf("%v: some description, how much more, and the newest activity:\n%s", size, v)
+		m = wheel(m, pageRow(m, "remark 60"), true)
+		at := m.prScr.pageScroll
+		m = tap(t, m, runes("f"))
+		if !m.showingDescription() || pageRow(m, "described 1") < 0 || pageRow(m, "remark 60") >= 0 {
+			t.Fatal("expected only description")
 		}
-		if pageRow(m, "add the widget") < 0 || pageRow(m, "status ready") < 0 {
-			t.Errorf("%v: the title and status stay:\n%s", size, v)
+		m = wheel(m, pageRow(m, "described 1"), true)
+		if m.prScr.descScroll != 3 || at != 3 {
+			t.Fatal("wheel")
+		}
+		m = tap(t, m, runes("d"))
+		if m.prView() != partAct || m.prScr.pageScroll != at {
+			t.Fatal("activity moved")
+		}
+		m = tap(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		m = tap(t, m, runes("d"))
+		if !m.showingDescription() || m.prScr.descScroll != 3 {
+			t.Fatal("description moved")
+		}
+		m = tap(t, m, runes("d"))
+		if !m.showingDiff() {
+			t.Fatal("return to diff")
+		}
+		m = tap(t, m, runes("f"))
+		if m.prView() != partAct {
+			t.Fatal("wrap")
 		}
 	}
 }
 
-// d opens the description and gives it the scrolling keys; d or Esc closes it,
+// d opens the description and gives it the scrolling keys; d closes it,
 // the activity where it was.
 func TestPRPageDOpensTheDescription(t *testing.T) {
 	for _, h := range []int{53, 24} {
@@ -127,36 +115,13 @@ func TestPRPageDOpensTheDescription(t *testing.T) {
 		if pageRow(m, "described 90") < 0 || m.prScr.pageScroll != at {
 			t.Errorf("%d rows: the keys scroll the description to its end, not the activity (%d, was %d):\n%s", h, m.prScr.pageScroll, at, strip2(m.View()))
 		}
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-		if m.prScr == nil || !m.prScr.pane || m.prScr.descOpen || pageRow(m, "remark 60") < 0 && at < 1 {
-			t.Fatalf("%d rows: esc closes the description first", h)
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
+		if m.prScr == nil || !m.prScr.pane || m.showingDescription() || pageRow(m, "remark 60") < 0 && at < 1 {
+			t.Fatalf("%d rows: d closes the description first", h)
 		}
 		if m.prScr.pageScroll != at {
 			t.Errorf("the activity where it was: %d, was %d", m.prScr.pageScroll, at)
 		}
-	}
-	m := openPage(t, longPage(boardReady, 2, 3), 190, 53)
-	m, _ = key(m, runes("d"))
-	if m.prScr.descOpen || !strings.Contains(m.prActNote, "whole description") {
-		t.Errorf("nothing hidden: d says so: %q", m.prActNote)
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
-	if m, _ = key(m, runes("d")); m.prDiffView {
-		t.Error("from the diff, d goes back to the description")
-	}
-}
-
-// The wheel scrolls the section under the pointer.
-func TestPRPageWheelScrollsTheSectionUnderIt(t *testing.T) {
-	m := openPage(t, longPage(boardReady, 90, 60), 190, 53)
-	d, a := pageRow(m, "described 1"), pageRow(m, "activity ·")
-	m = wheel(m, d, true)
-	if m.prScr.descScroll != 3 || m.prScr.pageScroll != 0 {
-		t.Errorf("over the description: %d %d", m.prScr.descScroll, m.prScr.pageScroll)
-	}
-	m = wheel(m, a+3, true)
-	if m.prScr.descScroll != 3 || m.prScr.pageScroll != 3 {
-		t.Errorf("over the activity: %d %d", m.prScr.descScroll, m.prScr.pageScroll)
 	}
 }
 
@@ -186,7 +151,7 @@ func TestPRPageNewCommentDoesNotMoveTheRest(t *testing.T) {
 		m := openPage(t, longPage(boardReady, 90, 60), 190, 53)
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 		if scrolled {
-			m, _ = key(m, runes(" "))
+			m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlD})
 		}
 		at := pageRow(m, "remark 50")
 		if at < 0 {
@@ -236,7 +201,7 @@ func TestPRPageResolvedThreadsKeepTheirPlace(t *testing.T) {
 	}
 	m := openPage(t, p, 190, 53)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, _ = key(m, runes(" "))
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlD})
 	want := "resolved thread on file06.go"
 	at := pageRow(m, want)
 	if at < 0 {
@@ -269,7 +234,7 @@ func TestPRPageFactsInColumns(t *testing.T) {
 func TestPRPageShowsYourOwnComment(t *testing.T) {
 	m := openPage(t, longPage(boardReady, 3, 60), 190, 53)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, _ = key(m, runes(" "))
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlD})
 	fetchPRPage = func(u, _ string, _ bool) (github.PRPage, error) { return longPage(u, 3, 61), nil }
 	res, cmd := m.Update(prReviewDoneMsg{post: github.ReviewPost{Kind: github.ReviewComment, URL: boardReady}})
 	m = runAll(t, res.(model), cmd)
@@ -299,4 +264,81 @@ func TestPRPageLinksOpen(t *testing.T) {
 			t.Errorf("%s: opened %v", u, opened)
 		}
 	}
+}
+
+func TestPRDescriptionCheckLinks(t *testing.T) {
+	for _, w := range []int{190, 100} {
+		m := openPage(t, longPage(boardReady, 2, 5), w, 54)
+		p := m.prs[boardReady]
+		p.Watched = nil
+		p.State = "OPEN"
+		p.Failing = []string{"optional-job", "first-job", "second-job", "third-job", "fourth-job", "fifth-job"}
+		p.Optional = []string{"optional-job"}
+		p.JobURLs = map[string]string{"optional-job": "https://github.com/example/widgets/actions/runs/1"}
+		m.prs[boardReady] = p
+		m.prsGen++
+		if pageRow(m, "+2 more") < 0 || pageRow(m, "fourth-job") < 0 || pageRow(m, "optional-job") >= 0 || pageRow(m, "fifth-job") >= 0 {
+			t.Fatal("expected four required checks")
+		}
+		x, y := paneCell(t, m, "+2 more")
+		m.clickPRPane(x, y)
+		if !m.showingDescription() || pageRow(m, "optional-job") < 0 || pageRow(m, "optional-job") >= pageRow(m, "described 1") || !strings.Contains(m.View(), p.JobURLs["optional-job"]) {
+			t.Fatal("missing check links above description")
+		}
+		m = tap(t, m, runes("d"))
+		if m.prView() != partAct {
+			t.Fatal("return to conversation")
+		}
+	}
+}
+
+func TestBrowserTabStartsDiffRead(t *testing.T) {
+	m := openPage(t, longPage(boardReady, 2, 5), 190, 54)
+	calls := stubFiles(t)
+	size := webSize{170, 50, 118, 42}
+	for _, name := range []string{"description", "diff", "conversation"} {
+		s := m.webSnapshot(webSnapReq{force: true, topCols: size.width, listCols: size.list, paneCols: size.pane, rows: size.rows})
+		col := strings.Index(strip2(s.screen.parts[0].lines[0]), name)
+		if col < 0 {
+			t.Fatal(name)
+		}
+		res, cmd := m.Update(webClickMsg{focus: m.webFocus(), size: size, i: 0, col: col})
+		m = runAll(t, res.(model), cmd)
+		if prTabNames[m.prView()] != name {
+			t.Fatal(name)
+		}
+	}
+	if *calls != 1 {
+		t.Fatal("browser click must fetch the diff without another key")
+	}
+}
+
+func TestShortPRDetailsOnDescription(t *testing.T) {
+	m := openPage(t, longPage(boardReady, 2, 8), 80, 20)
+	p := m.prs[boardReady]
+	p.HeadRef, p.BaseRef = "feature", "main"
+	p.Watched = nil
+	p.Failing = []string{"one", "two", "three", "four", "five"}
+	m.prs[boardReady] = p
+	m.prsGen++
+	if pageRow(m, "feature → main") >= 0 {
+		t.Fatal("fixture must move details off conversation")
+	}
+	m = tap(t, m, runes("d"))
+	check := func(lines []string) {
+		text := strip2(strings.Join(lines, "\n"))
+		a, b, c := strings.Index(text, "failing five"), strings.Index(text, "feature → main"), strings.Index(text, "described 1")
+		if a < 0 || b <= a || c <= b || !strings.Contains(text, "link ") {
+			t.Fatal(text)
+		}
+	}
+	check(m.pageView(m.prPaneWidth(), m.prBodyRows()).desc)
+	s := m.webSnapshot(webSnapReq{force: true, topCols: 80, listCols: 30, paneCols: 48, rows: 20})
+	for _, part := range s.screen.parts {
+		if part.name == partDesc {
+			check(part.lines)
+			return
+		}
+	}
+	t.Fatal("no description in browser")
 }

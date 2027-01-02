@@ -61,7 +61,7 @@ func TestLineCommentBoxIsUnderItsLine(t *testing.T) {
 		m := listModel(t)
 		m.height = h
 		m = openBoardKey(t, m)
-		m, cmd := key(m, tea.KeyMsg{Type: tea.KeyTab})
+		m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 		m = runAll(t, m, cmd)
 		m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 		m = runAll(t, m, cmd)
@@ -106,7 +106,7 @@ func TestInlineReviewOnLineTallerThanPane(t *testing.T) {
 			fetchPRFiles = func(string) ([]github.PRFile, error) {
 				return []github.PRFile{{Path: "long.go", Status: "added", Additions: 1, Patch: "@@ -0,0 +1 @@\n+" + strings.Repeat("x", 2000)}}, nil
 			}
-			m = tap(t, m, runes("f"), runes("l"), runes("j"), runes("j"), runes("c"))
+			m = tap(t, m, runes("f"), runes("f"), runes("l"), runes("j"), runes("j"), runes("c"))
 			if !m.reviewOnLine() {
 				t.Fatal("failed to start an inline review")
 			}
@@ -144,7 +144,7 @@ func TestInlineReviewOnLineTallerThanPane(t *testing.T) {
 func TestInlineReviewFollowsBrowserTarget(t *testing.T) {
 	m := sessionPRsModel(t)
 	posts := stubReview(t, nil)
-	m = tap(t, m, runes("f"), runes("l"))
+	m = tap(t, m, runes("f"), runes("f"), runes("l"))
 	draw := func() *webScreen {
 		return m.webSnapshot(webSnapReq{force: true, topCols: 80, listCols: 30, paneCols: 49, rows: 24}).screen
 	}

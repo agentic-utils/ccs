@@ -191,7 +191,7 @@ func TestPRScreenCommentsOnADiffLine(t *testing.T) {
 	m := listModel(t)
 	m.height = 60
 	m = openBoardKey(t, m)
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	m = runAll(t, m, cmd)
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = runAll(t, m, cmd)
@@ -278,7 +278,7 @@ func TestReviewThreadKeys(t *testing.T) {
 	}
 	th = &m.prPages[sc.sel].page.Threads[0]
 	th.ID, th.CanResolve = "T1", true
-	m.prDiffView = true
+	m.prTab = partDiff
 	sc.diffCache.threads = map[int]string{0: "T1"}
 	m, cmd = key(m, runes("R"))
 	m = runAll(t, m, cmd)
@@ -343,7 +343,7 @@ func TestReviewThreadCountsAfterResolveAndUndo(t *testing.T) {
 		return map[string]github.PRInfo{url: p}, nil
 	}
 	m.prScr.pane = true
-	m.prDiffView = true
+	m.prTab = partDiff
 	th := &m.prPages[u].page.Threads[0]
 	th.ID, th.CanResolve = "T1", true
 	m.prScr.diffCache.threads = map[int]string{0: "T1"}

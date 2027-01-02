@@ -82,7 +82,7 @@ func (m model) prPaneParts(width, rows int) []prPart {
 		return fixedPart(" " + ansi.Truncate(tabs+" "+s, width-2, "…") + "\033[0m")
 	}
 	var out []prPart
-	if !m.prDiffView {
+	if !m.showingDiff() {
 		out = append([]prPart{heading(m.pageHeading())}, m.pageView(width, body).parts()...)
 	} else {
 		lines, _, _ := m.diffLines(width) // first: it keeps the view's place when it draws afresh

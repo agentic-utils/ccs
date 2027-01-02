@@ -137,7 +137,7 @@ func TestRecoveredLineNeedsFreshConfirmation(t *testing.T) {
 	m.height = 60
 	m = openBoardKey(t, m)
 	enter := tea.KeyMsg{Type: tea.KeyEnter}
-	m = tap(t, m, tea.KeyMsg{Type: tea.KeyTab}, enter, runes("j"), runes("j"), runes("c"), runes("remove this?"), enter)
+	m = tap(t, m, tea.KeyMsg{Type: tea.KeyShiftTab}, enter, runes("j"), runes("j"), runes("c"), runes("remove this?"), enter)
 	if len(*posts) != 1 || (*posts)[0].Kind != github.ReviewLine {
 		t.Fatalf("no failed line comment: %+v", *posts)
 	}

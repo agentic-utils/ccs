@@ -335,6 +335,7 @@ def main():
         (2.2, ESC),
         (1.0, "\x07"),         # ^G: the PR screen, every open PR grouped on the left, the selected one on the right
         (2.6, DOWN),           # the right pane follows the selection, with no Enter
+        (1.6, "\t"),           # Tab: its description
         (2.4, "\t"),           # Tab: its diff, every file in one stream
         (2.0, "n"),            # n: the next file
         (1.4, "]"),            # ]: the next change

@@ -15,7 +15,7 @@ func TestPRDiffReadAcrossRefresh(t *testing.T) {
 			stubBoard(t, false)
 			stubPage(t)
 			m := openBoardKey(t, listModel(t))
-			m.prDiffView = true
+			m.prTab = partDiff
 			u := m.prScr.sel
 			old := fetchPRFiles
 			t.Cleanup(func() { fetchPRFiles = old })
@@ -104,7 +104,7 @@ func TestPRDiffWaitsForFirstPage(t *testing.T) {
 	stubPage(t)
 	calls := stubFiles(t)
 	m := openBoardKey(t, listModel(t))
-	m.prDiffView = true
+	m.prTab = partDiff
 	u := m.prScr.sel
 	delete(m.prPages, u)
 	info := m.prs[u]

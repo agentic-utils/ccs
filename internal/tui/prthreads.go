@@ -112,7 +112,7 @@ func (sc *prScreen) flipped() string {
 // folded, else all of them.
 func (m *model) toggleResolved() {
 	sc := m.prScr
-	if m.prDiffView && sc.pane && m.toggleThreadAt(sc.diffCur) {
+	if m.showingDiff() && sc.pane && m.toggleThreadAt(sc.diffCur) {
 		return
 	}
 	sc.showResolved, sc.threadFlips = !sc.showResolved, nil
@@ -122,7 +122,7 @@ func (m *model) toggleResolved() {
 // cursor on its first line then; false when there is none there.
 func (m *model) toggleThreadAt(i int) bool {
 	sc := m.prScr
-	if !m.prDiffView {
+	if !m.showingDiff() {
 		return false
 	}
 	m.diffLines(m.prPaneWidth())
@@ -188,8 +188,8 @@ func (m model) threadsHeading() string {
 func (m *model) nextThread(forward bool) tea.Cmd {
 	sc := m.prScr
 	stats.Record("tui.pr_next_thread", stats.Key)
-	if !m.prDiffView {
-		cmd := m.flipPRView()
+	if !m.showingDiff() {
+		cmd := m.showPRView(partDiff)
 		sc.diffScroll, sc.diffCur, sc.wantThread = 0, 0, true
 		if cmd == nil {
 			m.goToWantedThread()
@@ -234,7 +234,7 @@ func (m *model) goToWantedThread() {
 		return
 	}
 	fs, ps := m.prFiles[sc.sel], m.prPages[sc.sel]
-	if fs == nil || fs.at.IsZero() || fs.busy || ps == nil || ps.busy || !m.prDiffView {
+	if fs == nil || fs.at.IsZero() || fs.busy || ps == nil || ps.busy || !m.showingDiff() {
 		return
 	}
 	sc.wantThread = false

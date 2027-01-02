@@ -23,7 +23,15 @@ func TestPRPageHiddenMetadata(t *testing.T) {
 	for _, part := range s.screen.page(webPartsSent{}).Parts {
 		web = append(web, part.Lines...)
 	}
-	for _, v := range []string{strip2(m.View()), strings.Join(web, "\n")} {
+	terminal := strip2(m.View())
+	m = tap(t, m, runes("d"))
+	s = m.webSnapshot(webSnapReq{force: true, topCols: 170, listCols: 50, paneCols: 118, rows: 42})
+	for _, part := range s.screen.page(webPartsSent{}).Parts {
+		web = append(web, part.Lines...)
+	}
+	terminal += strip2(m.View())
+	m = tap(t, m, runes("d"))
+	for _, v := range []string{terminal, strings.Join(web, "\n")} {
 		for _, want := range []string{"A short change.", "Checked", "Works well.", "eve", "approved"} {
 			if !strings.Contains(v, want) {
 				t.Errorf("missing %q", want)

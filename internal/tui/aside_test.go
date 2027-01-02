@@ -18,9 +18,16 @@ func asideHome(t *testing.T) {
 }
 
 func TestAsideNeedsAndUndo(t *testing.T) {
+	for _, tab := range prViews {
+		t.Run(tab, func(t *testing.T) { testAsideNeedsAndUndo(t, tab) })
+	}
+}
+
+func testAsideNeedsAndUndo(t *testing.T, tab string) {
 	asideHome(t)
 	now := time.Now()
 	m := needsOnPR(t, &now)
+	m.showPRView(tab)
 	u := m.prRow()
 	before := m.needsPRs()
 	m, _ = chord(m, "a")
@@ -39,10 +46,17 @@ func TestAsideNeedsAndUndo(t *testing.T) {
 }
 
 func TestAsideBoard(t *testing.T) {
+	for _, tab := range prViews {
+		t.Run(tab, func(t *testing.T) { testAsideBoard(t, tab) })
+	}
+}
+
+func testAsideBoard(t *testing.T, tab string) {
 	asideHome(t)
 	stubBoard(t, false)
 	stubPage(t)
 	m := openBoardKey(t, listModel(t))
+	m.showPRView(tab)
 	u := m.prRow()
 	m, _ = chord(m, "p")
 	if !strings.Contains(strip2(m.View()), "put aside") || !strings.Contains(prChordView(m), "bring back") || m.prRow() != u {
@@ -74,68 +88,71 @@ func TestAsideNeverPinsInNeeds(t *testing.T) {
 }
 
 func TestWebAside(t *testing.T) {
-	for _, needs := range []bool{true, false} {
-		t.Run(map[bool]string{true: "needs", false: "board"}[needs], func(t *testing.T) {
-			asideHome(t)
-			now := time.Now()
-			var m model
-			if needs {
-				m = needsOnPR(t, &now)
-			} else {
-				stubBoard(t, false)
-				stubPage(t)
-				m = openBoardKey(t, listModel(t))
-			}
-			u := m.prRow()
-			req := webSnapReq{force: true, topCols: 170, listCols: 50, paneCols: 118, rows: 42}
-			label := func() string {
-				for _, r := range m.webSnapshot(req).rows {
-					if r.sel {
-						return r.aside
+	for _, tab := range prViews {
+		for _, needs := range []bool{true, false} {
+			t.Run(map[bool]string{true: "needs", false: "board"}[needs]+"/"+tab, func(t *testing.T) {
+				asideHome(t)
+				now := time.Now()
+				var m model
+				if needs {
+					m = needsOnPR(t, &now)
+				} else {
+					stubBoard(t, false)
+					stubPage(t)
+					m = openBoardKey(t, listModel(t))
+				}
+				m.prTab = tab
+				u := m.prRow()
+				req := webSnapReq{force: true, topCols: 170, listCols: 50, paneCols: 118, rows: 42}
+				label := func() string {
+					for _, r := range m.webSnapshot(req).rows {
+						if r.sel {
+							return r.aside
+						}
 					}
+					return ""
 				}
-				return ""
-			}
-			if label() != "put aside" {
-				t.Fatal(label())
-			}
-			seen := m.webFocus()
-			key := func(k, after, focus string) {
-				km, err := parseWebKey(k)
-				if err != nil {
-					t.Fatal(err)
-				}
-				next, _ := m.Update(webKeyMsg{key: km, reader: "page", size: webSize{170, 50, 118, 42}, focus: focus, after: after, done: make(chan bool, 1)})
-				m = next.(model)
-			}
-			key("ctrl+x", "", seen)
-			key("p", "ctrl+x", seen)
-			if m.asides[u].Set == 0 || m.webKeyMatches(webKeyMsg{focus: seen, key: runes("p")}) {
-				t.Fatal("missing mark or stale focus accepted")
-			}
-			if needs {
-				if slices.Contains(needsKeys(m), "1") {
-					t.Fatal(needsKeys(m))
-				}
-				if _, err := github.ChangeAside(u, m.asides[u].Set, github.Aside{}); err != nil {
-					t.Fatal(err)
-				}
-				req.force = false
-				req.gen = m.viewGen
-				n, _ := m.Update(m.asideCmd()())
-				m = n.(model)
-				if m.webSnapshot(req) == nil || !slices.Contains(needsKeys(m), "1") {
-					t.Fatal("no live return")
-				}
-			} else {
-				if label() != "bring back to ^Y" {
-					t.Fatal(label())
-				}
-				key("ctrl+z", "", m.webFocus())
 				if label() != "put aside" {
 					t.Fatal(label())
 				}
-			}
-		})
+				seen := m.webFocus()
+				key := func(k, after, focus string) {
+					km, err := parseWebKey(k)
+					if err != nil {
+						t.Fatal(err)
+					}
+					next, _ := m.Update(webKeyMsg{key: km, reader: "page", size: webSize{170, 50, 118, 42}, focus: focus, after: after, done: make(chan bool, 1)})
+					m = next.(model)
+				}
+				key("ctrl+x", "", seen)
+				key("p", "ctrl+x", seen)
+				if m.asides[u].Set == 0 || m.webKeyMatches(webKeyMsg{focus: seen, key: runes("p")}) {
+					t.Fatal("missing mark or stale focus accepted")
+				}
+				if needs {
+					if slices.Contains(needsKeys(m), "1") {
+						t.Fatal(needsKeys(m))
+					}
+					if _, err := github.ChangeAside(u, m.asides[u].Set, github.Aside{}); err != nil {
+						t.Fatal(err)
+					}
+					req.force = false
+					req.gen = m.viewGen
+					n, _ := m.Update(m.asideCmd()())
+					m = n.(model)
+					if m.webSnapshot(req) == nil || !slices.Contains(needsKeys(m), "1") {
+						t.Fatal("no live return")
+					}
+				} else {
+					if label() != "bring back to ^Y" {
+						t.Fatal(label())
+					}
+					key("ctrl+z", "", m.webFocus())
+					if label() != "put aside" {
+						t.Fatal(label())
+					}
+				}
+			})
+		}
 	}
 }

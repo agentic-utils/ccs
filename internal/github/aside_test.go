@@ -40,7 +40,7 @@ func TestAsideWake(t *testing.T) {
 	p.Checks = "pending"
 	check(p, true)
 	p.Head = "b"
-	p.activity.complete = false
+	p.activity.failed, p.activity.complete = true, false
 	check(p, true)
 	p.activity = nil
 	check(p, true)
@@ -53,6 +53,7 @@ func TestAsideWake(t *testing.T) {
 	for _, reason := range []string{"head", "ready", "merged", "closed"} {
 		mark()
 		p = fresh()
+		p.activity.complete = false // known transitions do not depend on the activity window
 		switch reason {
 		case "head":
 			p.Head = "b"
@@ -90,7 +91,7 @@ func TestAsideActivity(t *testing.T) {
 			for _, sample := range []string{data, strings.Replace(data, `"data":`, `"errors":[{}],"data":`, 1), strings.ReplaceAll(data, `"totalCount":1`, `"totalCount":2`)} {
 				a := activityRead{complete: true}
 				a.observe([]byte(sample), "a", map[string]bool{"me": true})
-				if a.complete != (sample == data) || a.complete && (a.latest > 0) != tc.want {
+				if a.failed != strings.Contains(sample, "errors") || a.complete != (sample == data) || a.complete && (a.latest > 0) != tc.want {
 					t.Fatal(section, tc, sample, a)
 				}
 			}
@@ -171,5 +172,69 @@ func TestAsidePageAndConcurrentToggle(t *testing.T) {
 	}
 	if _, err := ChangeAside(p.URL, 1, Aside{}); err == nil || len(LoadAsides()) != 1 {
 		t.Fatal("stale undo")
+	}
+}
+
+func TestAsideLongActivity(t *testing.T) {
+	empty := `{"totalCount":0,"nodes":[]}`
+	human := `{"author":{"login":"other","__typename":"User"},"createdAt":"2027-01-01T00:00:00Z","submittedAt":"2027-01-01T00:00:00Z","state":"COMMENTED"}`
+	window := func(n int, last string) string {
+		return fmt.Sprintf(`{"totalCount":%d,"nodes":[%s%s]}`, n+1, strings.Repeat(`{"author":{"login":"helper","__typename":"Bot"}},`, n-1), last)
+	}
+	for _, section := range []string{"comments", "reviews", "replies", "threads"} {
+		t.Run(section, func(t *testing.T) {
+			comments, reviews, replies := empty, empty, empty
+			switch section {
+			case "comments":
+				comments = window(100, human)
+			case "reviews":
+				reviews = window(100, human)
+			case "replies":
+				replies = window(20, human)
+			case "threads":
+				replies = fmt.Sprintf(`{"totalCount":1,"nodes":[%s]}`, human)
+			}
+			thread := `{"comments":` + replies + `}`
+			threads := `{"pageInfo":{"hasNextPage":false},"nodes":[` + thread + `]}`
+			if section == "threads" {
+				threads = `{"totalCount":101,"nodes":[` + strings.Repeat(`{"comments":`+empty+`},`, 99) + thread + `]}`
+			}
+			data := fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":"a","comments":%s,"reviews":%s,"reviewThreads":%s}}}}`, comments, reviews, threads)
+			a := activityRead{complete: true}
+			a.observe([]byte(data), "a", map[string]bool{})
+			if !a.complete || a.latest == 0 {
+				t.Fatal("newest human activity ignored")
+			}
+		})
+	}
+}
+
+// On a failing PR the first page still supplies approval history. Only
+// the newest page can tell us about review 101 without an extra request.
+func TestAsideReviewWindows(t *testing.T) {
+	watchWorld(t)
+	calls := 0
+	RunGH = func(args ...string) ([]byte, error) {
+		calls++
+		q := strings.Join(args, " ")
+		if calls == 2 {
+			if !strings.Contains(q, "reviews?per_page=100&page=2") {
+				t.Fatal(q)
+			}
+			return []byte(`[{"state":"COMMENTED","user":{"login":"other"}}]`), nil
+		}
+		for _, field := range []string{"reviews(last:100)", "firstReviews:reviews(first:100)", "reviewThreads(last:100"} {
+			if !strings.Contains(q, field) {
+				t.Fatal(q)
+			}
+		}
+		middle := strings.Repeat(`{"author":{"login":"helper","__typename":"Bot"},"state":"COMMENTED"},`, 99)
+		first := `{"author":{"login":"reviewer"},"state":"APPROVED","commit":{"oid":"a"}}`
+		last := `{"author":{"login":"other","__typename":"User"},"state":"COMMENTED","submittedAt":"2027-01-01T12:00:00Z"}`
+		return []byte(fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":"a","comments":{"totalCount":0,"nodes":[]},"firstReviews":{"totalCount":101,"nodes":[%s,%s]},"reviews":{"totalCount":101,"nodes":[%s%s]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`, first, strings.TrimSuffix(middle, ","), middle, last)), nil
+	}
+	p := WatchedPR{Repo: "example/shop", Number: 1, Head: "a", Checks: "failing", activity: &activityRead{complete: true}}
+	if err := readReviews(&p); err != nil || calls != 2 || p.Review != "approved" || !p.activity.complete || p.activity.latest == 0 {
+		t.Fatal(err, calls, p.Review, p.activity)
 	}
 }

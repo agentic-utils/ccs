@@ -86,11 +86,13 @@ func settleAsides(prs map[string]*WatchedPR, now time.Time) error {
 				dirty = true
 				continue
 			}
-			if p.State != "open" || p.conflictsUnknown || !p.FullAt.Equal(now) || p.activity == nil || !p.activity.complete || p.Head == "" {
+			if p.State != "open" || !p.FullAt.Equal(now) || p.activity == nil || p.activity.failed || p.Head == "" {
 				continue
 			}
 			group, _ := watchedInfo(p).Status()
-			if a.changed(p.Head, p.activity.latest) || !a.Ready && group == PRReady {
+			headChanged := a.Head != "" && a.Head != p.Head
+			ready := !a.Ready && !p.conflictsUnknown && !p.threadsUnknown && group == PRReady
+			if headChanged || ready || p.activity.complete && a.changed(p.Head, p.activity.latest) {
 				delete(marks, u)
 				dirty = true
 			} else if marks[u] != a {
@@ -118,14 +120,15 @@ type activityList struct {
 	Nodes      []activityNode
 }
 type activityRead struct {
+	failed      bool // sticky across pages, unlike a bounded activity window
 	latest      int64
 	complete    bool
 	reviews     []prReview
 	moreReviews bool
 }
 
-func (a *activityRead) add(list activityList, ops map[string]bool, review bool) {
-	if list.TotalCount == nil || list.Nodes == nil || len(list.Nodes) != *list.TotalCount {
+func (a *activityRead) add(list activityList, ops map[string]bool, review bool, limit int) {
+	if list.TotalCount == nil || list.Nodes == nil || len(list.Nodes) != min(limit, *list.TotalCount) {
 		a.complete = false
 		return
 	}
@@ -165,9 +168,9 @@ func (a *activityRead) observe(data []byte, head string, ops map[string]bool) {
 			Viewer     struct{ Login string }
 			Repository struct {
 				PullRequest struct {
-					HeadRefOID        string
-					Comments, Reviews activityList
-					ReviewThreads     struct {
+					HeadRefOID                      string
+					Comments, Reviews, FirstReviews activityList
+					ReviewThreads                   struct {
 						PageInfo   *struct{ HasNextPage bool }
 						TotalCount *int
 						Nodes      []struct{ Comments activityList }
@@ -177,12 +180,12 @@ func (a *activityRead) observe(data []byte, head string, ops map[string]bool) {
 		}
 	}
 	if json.Unmarshal(data, &r) != nil || len(r.Errors) != 0 {
-		a.complete = false
+		a.failed, a.complete = true, false
 		return
 	}
 	p := r.Data.Repository.PullRequest
 	if p.HeadRefOID != head || head == "" {
-		a.complete = false
+		a.failed, a.complete = true, false
 		return
 	}
 	if ops == nil {
@@ -193,13 +196,24 @@ func (a *activityRead) observe(data []byte, head string, ops map[string]bool) {
 		ops = operatorLogins(r.Data.Viewer.Login)
 	}
 	ts := p.ReviewThreads
-	if ts.Nodes == nil || ts.PageInfo == nil && (ts.TotalCount == nil || *ts.TotalCount != len(ts.Nodes)) {
+	if ts.Nodes == nil || ts.PageInfo == nil && (ts.TotalCount == nil || min(prPageMax, *ts.TotalCount) != len(ts.Nodes)) {
 		a.complete = false
 	}
-	a.add(p.Comments, ops, false)
-	a.add(p.Reviews, ops, true)
+	a.add(p.Comments, ops, false, prPageMax)
+	a.add(p.Reviews, ops, true, prPageMax)
+	replyLimit := 20
+	if ts.PageInfo == nil { // the PR page reads a larger window
+		replyLimit = 50
+	}
 	for _, t := range ts.Nodes {
-		a.add(t.Comments, ops, false)
+		a.add(t.Comments, ops, false, replyLimit)
+	}
+	// The verdict needs the oldest page before REST continues with page two.
+	if p.Reviews.TotalCount != nil && *p.Reviews.TotalCount > 100 {
+		if p.FirstReviews.TotalCount == nil || *p.FirstReviews.TotalCount != *p.Reviews.TotalCount {
+			return
+		}
+		p.Reviews = p.FirstReviews
 	}
 	if p.Reviews.TotalCount != nil && len(p.Reviews.Nodes) == min(100, *p.Reviews.TotalCount) && p.Reviews.Nodes != nil {
 		a.moreReviews = *p.Reviews.TotalCount > 100

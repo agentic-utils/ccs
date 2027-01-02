@@ -2069,7 +2069,7 @@ func readReviews(n *WatchedPR) error {
 	if n.threadsCountable() || n.activity != nil {
 		if c, unanswered, decision, queue, err := unresolvedThreads(*n, &empty); err != nil {
 			if n.activity != nil {
-				n.activity.complete = false
+				n.activity.failed, n.activity.complete = true, false
 			}
 			empty = false
 			logUnlessOut(err, "pr watch: %s: counting review threads: %v", n.URL, err)
@@ -2217,14 +2217,20 @@ func operatorLogins(viewer string) map[string]bool {
 // A failing PR normally spends one REST request on reviews. When put
 // aside, use that slot for the combined query, without changing which
 // thread or queue results count towards status.
-func threadQuery(marked bool) string {
+func threadQuery(marked, failing bool) string {
 	review := "reviews(first:1){totalCount}"
 	comments := "comments(last:1){nodes{databaseId author{login}}}"
 	if marked {
-		review = "headRefOid comments(last:100){totalCount nodes{createdAt author{login __typename}}} reviews(first:100){totalCount nodes{state commit{oid} submittedAt author{login __typename}}}"
+		review = "headRefOid comments(last:100){totalCount nodes{createdAt author{login __typename}}} reviews(last:100){totalCount nodes{state commit{oid} submittedAt author{login __typename}}}"
 		comments = "comments(last:20){totalCount nodes{databaseId createdAt author{login __typename}}}"
 	}
-	return "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision " + review + " " + queueFields + " reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved " + comments + "}}}}}"
+	threads := "first:100,after:$after"
+	if marked && failing {
+		// Only one thread page is available in the failing PR's reviews slot.
+		threads = "last:100,before:$after"
+		review += " firstReviews:reviews(first:100){totalCount nodes{state commit{oid} author{login}}}"
+	}
+	return "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision " + review + " " + queueFields + " reviewThreads(" + threads + "){pageInfo{hasNextPage endCursor} nodes{id isResolved " + comments + "}}}}}"
 }
 
 // unresolvedThreads is how many of a PR's review threads are unresolved,
@@ -2240,7 +2246,7 @@ func unresolvedThreads(p WatchedPR, empty *bool) (int, map[string]int64, string,
 	var queue ghQueue
 	for range ghMaxPages {
 		args := []string{"api", "graphql",
-			"-f", "query=" + threadQuery(p.activity != nil),
+			"-f", "query=" + threadQuery(p.activity != nil, !p.threadsCountable()),
 			"-F", "owner=" + owner, "-F", "name=" + name, "-F", fmt.Sprintf("number=%d", p.Number)}
 		if after != "" {
 			args = append(args, "-f", "after="+after)
@@ -2286,9 +2292,6 @@ func unresolvedThreads(p WatchedPR, empty *bool) (int, map[string]int64, string,
 		if p.activity != nil {
 			p.activity.observe(out, p.Head, threadSelves)
 			if !p.threadsCountable() {
-				if pr.ReviewThreads.PageInfo.HasNextPage {
-					p.activity.complete = false
-				}
 				return 0, nil, "", ghQueue{}, nil
 			}
 		}

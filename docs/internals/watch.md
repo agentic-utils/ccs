@@ -188,11 +188,17 @@ records its identity, head, readiness and latest other human activity.
 A complete PR page or full watcher pass can establish missing data. A
 later human comment, inline reply or review, a different head, or a switch
 to ready removes the mark. A confirmed close or merge forgets it.
-A partial pass, failed read or truncated activity list cannot wake it.
+A failed read or partial watcher pass cannot wake it. On a successful
+pass, a known head change or confirmed readiness stands on its own.
+For human activity, a full window of the newest entries is enough even
+when older entries exist. A shorter response than requested cannot
+establish new activity.
 
 Only marked PRs use the expanded thread query on a full pass. It reads
 author type, login and original timestamps. When checks fail, the combined
-query also supplies the reviews usually read over REST. The normal decision
+query reads the newest 100 threads and supplies the first 100 reviews
+for the verdict. REST continues from page two as before. A separate
+field in the same query reads the newest 100 reviews for activity. The normal decision
 about whether threads count towards readiness stays in force. The mark
 changes no status, event or nudge rule. The lean and heavy batch queries
 are unchanged.

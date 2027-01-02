@@ -10,36 +10,20 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
-	"github.com/agentic-utils/ccs/internal/stats"
+
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
-
-// The PR pane's conversation side (^G, and a PR on ^Y): two sections, one
-// over the other. The top one is what the PR is (its title, its facts in two
-// columns where they fit, its description) and stays in view; the one below
-// is its activity, newest first, which is what the keys scroll.
-//
-//   - A description longer than its section is cut there, its heading saying
-//     how much shows. The wheel over it scrolls it in place, and d opens it:
-//     it takes most of the pane and the scrolling keys, until d or Esc.
-//   - Where the facts and a few lines of description don't both fit, only the
-//     title and the status stay, the other facts following the description.
-//   - Nothing being read moves by itself. The line between the sections stays
-//     where it was first put for a PR (prSplit), and activity drawn again
-//     keeps the entry that was at the top there (keepPlace), the heading
-//     saying how many newer ones are above. Only a page asked for shows from
-//     its newest (prScreen.follow).
 
 // prPageCache is the page drawn for one key, so a frame redrawn for anything
 // else renders no markdown.
 type prPageCache struct {
+	more    string
 	key     string
 	url     string // the PR, "" until its page has been read
 	title   []string
 	status  []string // the status alone, for a pane with no room for every fact
 	facts   []string // every fact, the status among them
 	desc    []string
-	rest    []string // the facts but the status, to follow the description
 	act     []string
 	targets map[int]activityTarget
 	starts  []int // the activity line each entry starts on
@@ -48,21 +32,12 @@ type prPageCache struct {
 	resolved map[int]string
 }
 
-// prSplit is how the pane was divided: the rows over the activity's heading,
-// and whether every fact is pinned, for one PR at one size.
-type prSplit struct {
-	key string
-	top int
-	all bool
-}
-
-// pageTop puts the conversation back at its start: the description closed at
-// its top, the newest activity first, the pane divided afresh.
+// pageTop resets both scroll positions when the selected PR changes.
 func (sc *prScreen) pageTop() {
-	sc.descOpen, sc.follow = false, true
+	sc.follow = true
 	for _, p := range sc.places() {
 		p.actCur = 0
-		p.pageScroll, p.descScroll, p.newerThan, p.anchor, p.split = 0, 0, "", 0, prSplit{}
+		p.pageScroll, p.descScroll, p.newerThan, p.anchor = 0, 0, "", 0
 		if p.cache != nil {
 			p.cache.key, p.cache.url = "", ""
 		}
@@ -164,7 +139,7 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 		}
 	}
 	jobs := p.FailedJobs()
-	var cells, rest []factCell
+	var cells []factCell
 	for _, n := range m.pageNotes(linkItem{url: sc.sel}, p, page, busy) {
 		if n.label == "title" || n.label == "pr" { // over this, in the pane's heading
 			continue
@@ -187,29 +162,33 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 					}
 					return []string{detailDim + label + "\033[39m" + name + "\033[0m"}
 				}}
-				cells = append(cells, item)
-				if i == 0 && len(c.status) < prTitleRows {
-					c.status = append(c.status, factLines([]factCell{item}, width-2)...)
-				} else {
-					rest = append(rest, item)
+				if len(jobs) > 4 {
+					c.desc = append(c.desc, factLines([]factCell{item}, width-2)...)
 				}
+				if i >= 4 {
+					continue
+				}
+				cells = append(cells, item)
+				c.status = append(c.status, factLines([]factCell{item}, width-2)...)
 			}
-		} else {
-			rest = append(rest, cell)
 		}
 	}
 	link := factCell{len("link ") + ansi.StringWidth(sc.sel), func(w int) []string {
 		return []string{detailDim + "link" + detailOff(open) + " " + linkOn + hyperlink(sc.sel, ansi.Truncate(sc.sel, max(w-5, 8), "…")) + linkOff + "\033[0m"}
 	}}
 	c.facts = factLines(append(cells, link), width-2)
-	c.rest = factLines(append(rest, link), width-2)
+	if len(jobs) > 4 {
+		c.more = fmt.Sprintf("+%d more", len(jobs)-4)
+		c.facts = append(c.facts, gutter(" ", c.more))
+		c.desc = append(c.desc, "")
+	}
 	if page.URL != sc.sel {
 		return c
 	}
 	c.url = page.URL
 	page.Body = prBodyText(page.Body)
 	if strings.TrimSpace(page.Body) == "" {
-		c.desc = []string{gutter(" ", "\033[90mno description\033[0m")}
+		c.desc = append(c.desc, gutter(" ", "\033[90mno description\033[0m"))
 	} else {
 		for _, l := range bodyLines(page.Body, "", width-2) {
 			c.desc = append(c.desc, underGutter(" ", l))
@@ -269,7 +248,6 @@ type prPageView struct {
 	desc     []string // the description, and what follows it
 	descAt   int
 	descRows int
-	gap      int // blank rows under it
 	actHead  string
 	act      []string
 	cursor   int // one-based, zero when unfocused
@@ -278,10 +256,7 @@ type prPageView struct {
 }
 
 // top is the rows over the activity's heading.
-func (v prPageView) top() int { return len(v.head) + v.descRows + v.gap }
-
-// inTop says whether row is in the top section, not the activity's.
-func (v prPageView) inTop(row int) bool { return v.actHead == "" || row < v.top() }
+func (v prPageView) top() int { return len(v.head) + v.descRows }
 
 // at is the line shown on row, as drawn, "" for a blank one.
 func (v prPageView) at(row int) string {
@@ -312,9 +287,9 @@ func (v prPageView) at(row int) string {
 
 // parts is the page's sections, top to bottom (prPart).
 func (v prPageView) parts() []prPart {
-	out := []prPart{fixedPart(v.head...), {name: partDesc, lines: v.desc, at: v.descAt, rows: v.descRows, cur: -1}}
-	if v.gap > 0 {
-		out = append(out, fixedPart(make([]string, v.gap)...))
+	out := []prPart{fixedPart(v.head...)}
+	if v.descRows > 0 {
+		out = append(out, prPart{name: partDesc, lines: v.desc, at: v.descAt, rows: v.descRows, cur: -1})
 	}
 	if v.actHead != "" {
 		out = append(out, fixedPart(v.actHead), prPart{name: partAct, lines: v.act, at: v.actAt, rows: v.actRows, cur: v.cursor - 1})
@@ -326,10 +301,6 @@ func (v prPageView) parts() []prPart {
 const prTitleRows = 2
 
 // pageView lays the selected PR's page out in rows rows, width wide.
-//
-// The activity keeps two fifths of them, and the description a third, more
-// when the activity leaves some over. Opened, the description leaves the
-// activity its heading and three rows.
 func (m model) pageView(width, rows int) prPageView {
 	sc := m.prScr
 	c := m.pageParts(width)
@@ -339,59 +310,33 @@ func (m model) pageView(width, rows int) prPageView {
 		title[prTitleRows-1] = ansi.Truncate(title[prTitleRows-1], width-4, "") + "…"
 	}
 	if c.url == "" { // nothing read yet
-		sc.descCut = false
+
 		head := append(slices.Clone(c.title), c.facts...)
 		head = append(head, "", " \033[90mreading its description and activity…\033[0m")
 		return prPageView{head: head[:min(len(head), rows)]}
 	}
-	roomy := rows >= 24
-	v := prPageView{act: c.act}
-	if roomy {
-		v.gap = 1
+	v := prPageView{head: slices.Clone(title)}
+	if m.showingDescription() {
+		v.desc = c.desc
+		v.descRows = max(rows-len(title)-1, 0)
+		sc.descScroll = min(max(sc.descScroll, 0), max(len(v.desc)-v.descRows, 0))
+		v.descAt = sc.descScroll
+		v.head = append(v.head, m.descHeading(v, width-1))
+		return v
 	}
-	parts := func(all bool) (pinned, desc []string) {
-		if all {
-			return c.facts, c.desc
+	facts := c.facts
+	if len(title)+len(facts)+4 > rows {
+		facts = c.status
+		if c.more != "" {
+			facts = append(slices.Clone(facts), gutter(" ", c.more))
 		}
-		desc = append(slices.Clone(c.desc), "", gutter(" ", "\033[90mdetails\033[0m"))
-		if len(c.title) > len(title) { // cut above
-			desc = append(desc, c.title...)
-		}
-		return c.status[:min(len(c.status), prTitleRows)], append(desc, c.rest...)
 	}
-	avail := rows - max(rows*2/5, 4) // for the top section
-	key := fmt.Sprint(sc.sel, width, m.height, sc.descOpen)
-	split := sc.split
-	if split.key != key {
-		few := min(len(c.desc), map[bool]int{true: 5, false: 3}[roomy])
-		split = prSplit{key: key, all: len(c.title) <= len(title) && len(title)+len(c.facts)+1+few+v.gap <= avail}
-		pinned, desc := parts(split.all)
-		over := len(title) + len(pinned) + 1 + v.gap
-		most := min(max(rows/3, 3), avail-over)
-		most = max(most, rows-over-1-len(c.act)) // rows the activity doesn't need
-		if sc.descOpen {
-			most = max(rows-over-4, most)
-		}
-		split.top = over + min(len(desc), max(most, 1))
-		sc.split = split
-	}
-	pinned, desc := parts(split.all)
-	v.desc = desc
-	top := min(split.top, max(rows-3, 1)) // a comment being written takes its rows from the activity, down to two
-	if over := top - 2; len(title)+len(pinned) > over {
-		v.gap = 0
-		pinned = pinned[:max(min(over-len(title), len(pinned)), 0)]
-	}
-	v.head = append(append(slices.Clone(title), pinned...), "")
-	v.descRows = max(top-len(v.head)-v.gap, 0)
-	sc.descCut = len(desc) > v.descRows
-	sc.descScroll = min(max(sc.descScroll, 0), max(len(desc)-v.descRows, 0))
-	v.descAt = sc.descScroll
-	v.head[len(v.head)-1] = m.descHeading(v, width-1)
-	v.actRows = max(rows-top-1, 0)
+	v.head = append(v.head, facts...)
+	v.act = c.act
+	v.actRows = max(rows-len(v.head)-1, 0)
 	sc.pageScroll = min(max(sc.pageScroll, 0), max(len(c.act)-v.actRows, 0))
 	sc.actCur = max(0, min(sc.actCur, len(c.act)-1))
-	if sc.pane && !sc.descOpen && v.actRows > 0 {
+	if sc.pane && !m.showingDescription() && v.actRows > 0 {
 		// A reply box or a resize can temporarily leave only two lines.
 		// Scroll to the selection instead of changing its review target.
 		sc.pageScroll = min(sc.actCur, max(sc.pageScroll, sc.actCur-v.actRows+1))
@@ -416,12 +361,7 @@ func (m model) descHeading(v prPageView, width int) string {
 	sc := m.prScr
 	said := ""
 	cut := len(v.desc) > v.descRows
-	switch { // the key first: a narrow pane cuts the end
-	case sc.descOpen:
-		said = " · \033[0m\033[1md\033[0m\033[90m closes it"
-	case cut:
-		said = " · \033[0m\033[1md\033[0m\033[90m opens it"
-	case m.prPages[sc.sel].page.Author != "":
+	if m.prPages[sc.sel].page.Author != "" {
 		said = " · by " + m.prPages[sc.sel].page.Author
 	}
 	if cut {
@@ -440,7 +380,7 @@ func (m model) activityHeading(c *prPageCache, width int) string {
 	said := activitySummary(m.prPages[sc.sel].page)
 	if n := slices.Index(c.ids, sc.newerThan); n > 0 {
 		newer := fmt.Sprintf(" · \033[0m\033[1;33m%d newer above\033[0m\033[90m", n)
-		if sc.pane && !sc.descOpen {
+		if sc.pane && !m.showingDescription() {
 			newer += " (g)"
 		}
 		said = newer + said
@@ -463,42 +403,21 @@ func activitySummary(p github.PRPage) string {
 	return s
 }
 
-// toggleDescription is d: the description opened, or closed again; from the
-// diff, back to the conversation first.
 func (m *model) toggleDescription() tea.Cmd {
-	sc := m.prScr
-	sc.follow = false
-	var cmd tea.Cmd
-	if m.prDiffView {
-		cmd = m.flipPRView()
-		if sc.descOpen {
-			return cmd
-		}
+	if !m.showingDescription() {
+		return m.showPRView(partDesc)
 	}
-	switch {
-	case sc.descOpen:
-		sc.descOpen = false
-	case m.pageParts(m.prPaneWidth()).url == "":
-		m.prActNote, m.prActBad = "its description is still being read", false
-	case m.pageView(m.prPaneWidth(), m.prBodyRows()).top() == 0 || !sc.descCut:
-		if cmd == nil {
-			m.prActNote, m.prActBad = "the whole description is on screen", false
-		}
-	default:
-		stats.Record("tui.pr_description", stats.Key)
-		sc.descOpen = true
-	}
-	return cmd
+	return m.showPRView(m.prDescBack)
 }
 
 // paneRows is the rows of what the right pane's keys scroll: the diff, the
 // activity, or the description while it's open.
 func (m model) paneRows() int {
-	if m.prDiffView {
+	if m.showingDiff() {
 		return m.prBodyRows()
 	}
 	v := m.pageView(m.prPaneWidth(), m.prBodyRows())
-	if m.prScr.descOpen {
+	if m.showingDescription() {
 		return max(v.descRows, 2)
 	}
 	return max(v.actRows, 2)
@@ -506,7 +425,7 @@ func (m model) paneRows() int {
 
 // scrollPage scrolls the conversation n rows: its activity, or the
 // description while it's open.
-func (m *model) scrollPage(n int) { m.scrollSection(n, m.prScr.descOpen) }
+func (m *model) scrollPage(n int) { m.scrollSection(n, m.showingDescription()) }
 
 // scrollSection scrolls the description, or the activity, n rows, clamped.
 func (m *model) scrollSection(n int, desc bool) {

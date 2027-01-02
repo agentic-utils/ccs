@@ -149,7 +149,7 @@ func (m *model) swapPlace(size webSize) {
 	sc.prPlace, sc.web = sc.web, sc.prPlace
 	sc.size = size
 	m.width, m.height = size.width, size.rows
-	if m.prDiffView {
+	if m.showingDiff() {
 		m.diffLines(m.prPaneWidth()) // drawn at this width before anything reads a row number
 	}
 }
@@ -265,7 +265,7 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 	if sc := m.prScr; sc != nil && sc.pane && !sc.webEditing() && m.webPRReader() && !m.needsSession() {
 		switch msg.key.String() {
 		case "c", "R":
-			if m.prDiffView {
+			if m.showingDiff() {
 				return m.webDiffMatches(msg.size)
 			}
 			return m.webActivityMatches(msg.size, false)
@@ -363,7 +363,7 @@ func (m model) webFocus() string {
 			fmt.Fprintf(h, "held %q ", held.ID)
 		}
 	}
-	fmt.Fprintf(h, "%q %t %t %t %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prDiffView, m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
+	fmt.Fprintf(h, "%q %t %t %s %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prView(), m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
 	fmt.Fprintf(h, " editor %p %d", sc, sc.editRev)
 	if jobs := sc.jobs; jobs != nil {
 		fmt.Fprintf(h, " jobs %p %d", jobs, jobs.at)
@@ -377,7 +377,7 @@ func (m model) webFocus() string {
 	m.webPreferencesFocus(h)
 	// Another browser can have drawn the resized diff already. A click
 	// from the previous frame still carries its original layout and head.
-	if c := sc.web.diffCache; m.prDiffView && c != nil && !sc.webEditing() {
+	if c := sc.web.diffCache; m.showingDiff() && c != nil && !sc.webEditing() {
 		fmt.Fprintf(h, " diff %q %q", c.key, m.pageHead(sc.sel))
 	}
 	// R toggles the highlighted thread immediately. Each reader has
@@ -412,11 +412,11 @@ func (m model) webFocus() string {
 	if m.webPRReader() && !m.needsSession() {
 		// Cursor and rows here belong to the browser, independently of
 		// where the terminal is reading. A wrapped line has one target.
-		if c := sc.web.diffCache; m.prDiffView && sc.pane && c != nil {
+		if c := sc.web.diffCache; m.showingDiff() && sc.pane && c != nil {
 			fmt.Fprintf(h, " code %#v", c.targets[sc.web.diffCur])
-		} else if c := sc.web.cache; !m.prDiffView && c != nil {
-			fmt.Fprintf(h, " activity %q %d %t", c.key, sc.web.size.rows, sc.descOpen)
-			if sc.pane && !sc.descOpen {
+		} else if c := sc.web.cache; !m.showingDiff() && c != nil {
+			fmt.Fprintf(h, " activity %q %d %t", c.key, sc.web.size.rows, m.showingDescription())
+			if sc.pane && !m.showingDescription() {
 				fmt.Fprintf(h, " %q", c.targets[sc.web.actCur].id)
 			}
 		} else {
@@ -503,10 +503,10 @@ func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.Update(msg)
 		})
 	case webClickMsg:
-		if msg.focus != m.webFocus() || msg.part == partDiff && m.prDiffView && !m.webDiffMatches(msg.size) {
+		if msg.focus != m.webFocus() || msg.part == partDiff && m.showingDiff() && !m.webDiffMatches(msg.size) {
 			return m, nil
 		}
-		if !m.prDiffView && (msg.part == partAct || msg.part == partDesc) && !m.webActivityMatches(msg.size, true) {
+		if !m.showingDiff() && (msg.part == partAct || msg.part == partDesc) && !m.webActivityMatches(msg.size, true) {
 			return m, nil
 		}
 		return m.asPage(msg.size, func(m model) (tea.Model, tea.Cmd) {
@@ -522,7 +522,9 @@ func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.clickPRPane(m.prListWidth()+1+max(msg.col, 0), y+msg.line-p.at)
 				m.viewGen++
 				m.usedAt = time.Now()
-				return m, nil
+				cmd := m.prScr.settle
+				m.prScr.settle = nil
+				return m, cmd
 			}
 			return m, nil
 		})
@@ -536,11 +538,11 @@ func (m *model) webScroll(msg webScrollMsg) {
 	m.usedAt = time.Now()
 	m.webScrolled = webScrolled{msg.by, msg.n}
 	switch at := max(msg.at, 0); {
-	case msg.part == partDiff && m.prDiffView:
+	case msg.part == partDiff && m.showingDiff():
 		m.scrollDiff(at - sc.diffScroll)
-	case msg.part == partDesc && !m.prDiffView:
+	case msg.part == partDesc && m.showingDescription():
 		m.scrollSection(at-sc.descScroll, true)
-	case msg.part == partAct && !m.prDiffView:
+	case msg.part == partAct && m.prView() == partAct:
 		m.scrollSection(at-sc.pageScroll, false)
 	}
 }

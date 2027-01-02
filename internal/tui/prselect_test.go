@@ -62,6 +62,7 @@ func TestDragCopiesFromAPRPage(t *testing.T) {
 	p.Comments[0].Body = "Said " + long
 	p.Threads = []github.PRThread{{Path: "widget.go", Line: 2, Comments: []github.PRComment{{Author: "dave", Body: "Note " + long, At: "2026-01-02T09:10:00Z"}}}}
 	m := openPage(t, p, 190, 53)
+	m = tap(t, m, runes("d"))
 	left := m.prListWidth() + 1
 
 	_, y := paneCell(t, m, "First alpha")
@@ -75,6 +76,7 @@ func TestDragCopiesFromAPRPage(t *testing.T) {
 		t.Error("a drag is not a click: the keys stay with the list")
 	}
 
+	m = tap(t, m, runes("d"))
 	for _, first := range []string{"Said ", "Note "} { // a comment, and one in a thread, past its ┃
 		_, y = paneCell(t, m, first+"alpha")
 		_, y2 = paneCell(t, m, "omega")
@@ -98,6 +100,7 @@ func TestDragBackwardsInAPRPage(t *testing.T) {
 	p := longPage(boardReady, 1, 1)
 	p.Body = "one two three"
 	m := openPage(t, p, 190, 53)
+	m = tap(t, m, runes("d"))
 	x, y := paneCell(t, m, "one two three")
 	dragOver(t, m, x+6, y, x+4, y)
 	wantCopied(t, got, "two")
@@ -116,7 +119,7 @@ func diffModel(t *testing.T, patch string, w, h int) model {
 	m := listModel(t)
 	m.width, m.height = w, h
 	m = openBoardKey(t, m)
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	return runAll(t, m, cmd)
 }
 
@@ -160,6 +163,7 @@ func TestDragCopiesCodeFromADiff(t *testing.T) {
 func TestDragPastTheEdgeOfAPRSection(t *testing.T) {
 	got := stubCopy(t)
 	m := openPage(t, longPage(boardReady, 60, 60), 190, 53)
+	m = tap(t, m, runes("d"))
 	v := m.pageView(m.prPaneWidth(), m.prBodyRows())
 	x := m.prListWidth() + 5
 	desc := sideHead + 1 + len(v.head)
@@ -171,12 +175,14 @@ func TestDragPastTheEdgeOfAPRSection(t *testing.T) {
 	if m.prScr.descScroll != 4 || m.prScr.pageScroll != 0 {
 		t.Errorf("the description scrolls, a line a move: %d, the activity %d", m.prScr.descScroll, m.prScr.pageScroll)
 	}
-	m, cmd := mouse(m, x+3, desc+30, tea.MouseActionRelease)
+	m, cmd := mouse(m, x+3, m.height-1, tea.MouseActionRelease)
 	m = runAll(t, m, cmd)
 	if len(*got) != 1 || strings.Contains((*got)[0], "activity") || strings.Count((*got)[0], "\n") < v.descRows {
 		t.Errorf("only the description is copied: %q", *got)
 	}
 
+	m = tap(t, m, runes("d"))
+	v = m.pageView(m.prPaneWidth(), m.prBodyRows())
 	act := sideHead + 1 + v.top() + 1
 	m, _ = mouse(m, x, act+2, tea.MouseActionPress)
 	for i := 0; i < 3; i++ {

@@ -467,29 +467,29 @@ type model struct {
 	backWaiting map[string]*backCorrection
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
-	tabs          *sessionTabs
-	prScr         *prScreen
-	usage         usageState              // ^T E (usage.go): where the Claude allowance goes
-	needs         *needsScreen            // ^Y (needs.go): everything waiting on you, in the sidebar's place
-	prOldest      bool                    // the screen lists the longest open PR first in each group (s), kept while ccs runs
-	hitCur        int                     // the search hit ^] and ^\ are on (currentHit)
-	slashRefused  map[string]slashRefused // "/cmd" lines refused, by session (run.go)
-	chosenQuery   string
-	chosenHits    map[string]int           // explicit jumps in this search, by session
-	hitSought     string                   // the session and search seekHit last scrolled for
-	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
-	prPosting     string                   // the PR a review post is running on (prreview.go)
-	tellDraft     github.ReviewPost        // draft to drop only after a successful send
-	prTelling     string                   // the PR a message to its session is on its way about (prtell.go), "" for none
-	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
-	prFiles       map[string]*prFilesState // each PR's files as read this run
-	board         []github.PRRow
-	boardAt       time.Time // when GitHub was last asked for it (PRsReport.Updated)
-	boardWatching bool      // a running ccs watch keeps it current
-	boardStale    bool      // shared fetch returned a saved result past its freshness window
-	watchFile     os.FileInfo
-	boardBusy     bool // a fetch is running
-	boardErr      string
+	tabs              *sessionTabs
+	prScr             *prScreen
+	usage             usageState              // ^T E (usage.go): where the Claude allowance goes
+	needs             *needsScreen            // ^Y (needs.go): everything waiting on you, in the sidebar's place
+	prOldest          bool                    // the screen lists the longest open PR first in each group (s), kept while ccs runs
+	hitCur            int                     // the search hit ^] and ^\ are on (currentHit)
+	slashRefused      map[string]slashRefused // "/cmd" lines refused, by session (run.go)
+	chosenQuery       string
+	chosenHits        map[string]int           // explicit jumps in this search, by session
+	hitSought         string                   // the session and search seekHit last scrolled for
+	prTab, prDescBack string                   // selected PR tab and the tab d returns to
+	prPosting         string                   // the PR a review post is running on (prreview.go)
+	tellDraft         github.ReviewPost        // draft to drop only after a successful send
+	prTelling         string                   // the PR a message to its session is on its way about (prtell.go), "" for none
+	prPages           map[string]*prPageState  // each PR's page as read this run (prscreen.go)
+	prFiles           map[string]*prFilesState // each PR's files as read this run
+	board             []github.PRRow
+	boardAt           time.Time // when GitHub was last asked for it (PRsReport.Updated)
+	boardWatching     bool      // a running ccs watch keeps it current
+	boardStale        bool      // shared fetch returned a saved result past its freshness window
+	watchFile         os.FileInfo
+	boardBusy         bool // a fetch is running
+	boardErr          string
 	// PR actions on its PR rows (practions.go).
 	popChord     bool                     // ^X pressed in the popup: the next key picks a PR action
 	prUnsent     map[string][]reviewDraft // saved reviews in recovery order, by unsentKey
@@ -4838,7 +4838,7 @@ func (m model) shortcuts() [][2]string {
 	}
 	add(fork, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
-	add(sel, "^O "+keyEnter, "focus the selected PR conversation or diff")
+	add(sel, "^O "+keyEnter, "focus the selected PR conversation, description or diff")
 	add(sel, "^O ^X M", "on a PR row there: merge, auto-merge, or asks in red to merge as admin")
 	add(sel, "^O space", "on a ready PR there: mark it to merge with others (or ^X space)")
 	add(sel, "^O ^X A", "in its PRs tab: mark every ready PR; ^X M merges the marked ones")
@@ -4896,7 +4896,7 @@ func (m model) shortcuts() [][2]string {
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
 	add(true, "^Y", "all that needs you in one list, to answer, reply to or merge")
-	add(true, "^G", "the PR screen: your open PRs, their conversations and changed code")
+	add(true, "^G", "the PR screen: your open PRs, conversation, description (d) and diff")
 	add(true, keyTab, "needs you (question, asked, stuck, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
@@ -6051,11 +6051,11 @@ var keysMoved = []string{
 	"Esc only leaves the message box, never interrupting a busy session",
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 	"^Y lists what needs you (was ^T Y); in a text box, Alt+Y puts back what you cut (was ^Y)",
-	"^O shows session PRs, / filters, o opens the browser and f flips conversation and diff",
+	"^O shows session PRs, / filters, o opens the browser and f cycles through conversation, description and diff",
 	"^T C opens settings; ^X Y copies the last reply",
 	"^T C now includes list, steps, pane, browser and phone settings. Space shows choices",
 	"in ^O, ←→ switch tabs outside PRs",
-	"on ^O PRs, Tab and Shift+Tab switch tabs, → enters the pane, ← returns and f switches conversation and diff",
+	"on ^O PRs, Tab and Shift+Tab switch tabs, → enters the pane, ← returns and f switches conversation, description and diff",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees

@@ -274,7 +274,7 @@ func TestTellDiffLine(t *testing.T) {
 	setSession(&m, "u", t.TempDir(), true)
 	m = tellScreen(t, m, boardReady)
 	press := func(k tea.KeyMsg) { var cmd tea.Cmd; m, cmd = key(m, k); m = runAll(t, m, cmd) }
-	press(tea.KeyMsg{Type: tea.KeyTab})
+	press(tea.KeyMsg{Type: tea.KeyShiftTab})
 	press(tea.KeyMsg{Type: tea.KeyEnter})
 	press(runes("j"))
 	press(runes("j"))

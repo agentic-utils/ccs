@@ -317,8 +317,8 @@ Key bindings:
                   Type to filter a list. Up/down scroll. Highlight an
                   item to read its notes. Message its session to edit it.
                   Opens on the tab last used. On PRs, / filters,
-                  Enter or → enters the pane, ← returns, f switches
-                  conversation and diff, and o opens GitHub.
+                  Enter or → enters the pane, ← returns, f cycles
+                  conversation, description and diff, d toggles description, and o opens GitHub.
                   On a PR row, Ctrl+X then M merges
                   (a merge commit when ready, auto-merge while checks run, and
                   when branch protection holds it, asks y/n in red to merge
@@ -430,14 +430,12 @@ Key bindings:
                   --owner, your PRs elsewhere too, their checks not looked
                   up), the
                   selected one on the right as you move, no Enter needed:
-                  its details and description, which stay in view, over
-                  its comments, reviews and review threads, newest first
-                  (resolved ones folded until t; d opens a long
-                  description),
-                  or with Tab its diff, every file in one stream. Its keys
+                  details over activity, newest first. Press d for the
+                  description and again to return. Click +N more there
+                  for all failing checks. Its keys
                   are its own: ↑↓ (j/k) move, g/G first/last, / filters, s
-                  puts the longest open first, r asks for the list again, Tab flips
-                  conversation and diff, n/p next/previous file and ]/[
+                  puts the longest open first, r asks for the list again, f or Tab cycles
+                  conversation, description and diff (Shift+Tab back), n/p next/previous file and ]/[
                   next/previous hunk, }/{ next/previous unresolved review
                   thread, ^D/^U half a page, all from the
                   list, where Space marks a PR to merge with others (Ctrl+X A

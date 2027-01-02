@@ -288,7 +288,7 @@ func TestUntrustedTextIsCleanedWhereItEnters(t *testing.T) {
 		if v := m.View(); poisoned(v) || !strings.Contains(v, "nit") {
 			t.Errorf("page drawn: %q", v)
 		}
-		m.prDiffView = true
+		m.prTab = partDiff
 		if v := m.View(); poisoned(v) {
 			t.Errorf("diff drawn: %q", v)
 		}

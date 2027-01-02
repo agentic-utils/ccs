@@ -196,7 +196,7 @@ func (m model) paletteRows() []paletteRow {
 				n = paletteNames["^O "+r.key]
 				action = "pr " + r.key
 			case r.key == keyTab:
-				n.name, n.words = "conversation or diff", "switch PR view"
+				n.name, n.words = "conversation, description or diff", "switch PR view"
 				action = "pr " + r.key
 			case r.key == "^O":
 				n.name, n.words = "session PRs", "pull requests"

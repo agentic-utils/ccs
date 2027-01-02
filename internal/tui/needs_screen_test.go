@@ -135,7 +135,7 @@ func TestNeedsPRKeysInPlace(t *testing.T) {
 	stubPage(t)
 	at := time.Now()
 	m := needsOnPR(t, &at)
-	if m = keyType(m, tea.KeyTab); !m.prDiffView {
+	if m = keyType(m, tea.KeyShiftTab); !m.showingDiff() {
 		t.Error("Tab doesn't flip to the diff")
 	}
 	if m = press(m, "a"); m.prScr.review == nil || m.needs == nil {

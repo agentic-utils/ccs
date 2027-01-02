@@ -54,9 +54,9 @@ func TestFilterRowClickNavigation(t *testing.T) {
 					if !m.prScr.pane {
 						t.Fatal("did not enter pane")
 					}
-					m = tap(t, m, runes("f"))
-					if !m.prDiffView || m.prScr.filter.Value() != "ac" {
-						t.Errorf("f typed into filter %q, diff %t", m.prScr.filter.Value(), m.prDiffView)
+					m = tap(t, m, runes("f"), runes("f"))
+					if !m.showingDiff() || m.prScr.filter.Value() != "ac" {
+						t.Errorf("f typed into filter %q, diff %t", m.prScr.filter.Value(), m.showingDiff())
 					}
 				})
 			}
@@ -65,7 +65,7 @@ func TestFilterRowClickNavigation(t *testing.T) {
 }
 
 func TestSessionPRDiffReturnsAfterTabChange(t *testing.T) {
-	m := tap(t, sessionPRsModel(t), runes("f"))
+	m := tap(t, sessionPRsModel(t), runes("f"), runes("f"))
 	defer func(d time.Duration) { previewDebounce = d }(previewDebounce)
 	previewDebounce = time.Hour
 	m, wait := key(m, runes("j"))
@@ -79,7 +79,7 @@ func TestSessionPRDiffReturnsAfterTabChange(t *testing.T) {
 	m = update(m, prSettledMsg{boardFix})
 	previewDebounce = 0
 	m = tap(t, m, keyLeft)
-	if m.prScr == nil || m.prScr.sel != boardFix || !m.prDiffView || !strings.Contains(strip2(m.View()), "widget.go") {
+	if m.prScr == nil || m.prScr.sel != boardFix || !m.showingDiff() || !strings.Contains(strip2(m.View()), "widget.go") {
 		t.Fatal("returning after the deferred read left the selected diff unloaded")
 	}
 }

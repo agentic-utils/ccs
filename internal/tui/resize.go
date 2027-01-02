@@ -80,7 +80,7 @@ func (m *model) setSidebarWidth(w, snap int) {
 // returns puts the cursor back on that line, as far down the screen.
 func (m *model) keepDiffLine() func() {
 	sc := m.prScr
-	if sc == nil || !m.prDiffView {
+	if sc == nil || !m.showingDiff() {
 		return func() {}
 	}
 	at, up := sc.diffCur, sc.diffCur-sc.diffScroll

@@ -37,7 +37,7 @@ func TestPRThreadSelectionSurvivesReflow(t *testing.T) {
 			switch mode {
 			case "description":
 				m = tap(t, m, runes("d"))
-				if !m.prScr.descOpen {
+				if !m.showingDescription() {
 					t.Fatal("description not expanded")
 				}
 				_ = m.View()

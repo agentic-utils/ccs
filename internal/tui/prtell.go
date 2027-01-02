@@ -171,7 +171,7 @@ func (m *model) prTellStart() tea.Cmd {
 		return nil
 	}
 	r := &prReview{post: github.ReviewPost{URL: u, Kind: tellOwner}, tell: &to}
-	if m.prDiffView && sc.pane {
+	if m.showingDiff() && sc.pane {
 		m.diffLines(m.prPaneWidth()) // reanchor the cursor before reading it
 		if target, ok := m.diffTargetAt(sc.diffCur); ok {
 			files := m.prFiles[u]

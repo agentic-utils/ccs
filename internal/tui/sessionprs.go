@@ -23,13 +23,13 @@ type sessionTabs struct {
 	marks                  map[string]bool
 	boardFailed            bool // the latest board answer arrived during this visit and failed
 	oldest                 bool
-	diff                   bool
+	tab, back              string
 }
 
 func (m model) sessionScreen() bool { return m.tabs != nil && m.linksOpen && m.linksTab == tabPRs }
 
 func (m *model) beginTabs(conv transcript.Conversation, prs []linkItem) {
-	t := &sessionTabs{parent: m.prScr, needs: m.needs, name: childPRName(conv), id: conv.SessionID, diff: m.prDiffView, oldest: m.prOldest}
+	t := &sessionTabs{parent: m.prScr, needs: m.needs, name: childPRName(conv), id: conv.SessionID, tab: m.prTab, back: m.prDescBack, oldest: m.prOldest}
 	t.marks, m.prMarks = m.prMarks, nil
 	m.tabs = t
 	m.prOldest = false

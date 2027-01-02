@@ -109,7 +109,7 @@ func TestHunkJumpFromLineUnderReview(t *testing.T) {
 	m := listModel(t)
 	m.height = 60
 	m = openBoardKey(t, m)
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	m = runAll(t, m, cmd)
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = runAll(t, m, cmd)

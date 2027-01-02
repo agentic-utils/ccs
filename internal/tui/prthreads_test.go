@@ -33,7 +33,7 @@ func threadsDiff(t *testing.T, w, h int, files []github.PRFile, threads ...githu
 	m.width, m.height = w, h
 	m = openBoardKey(t, m)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	return runAll(t, m, cmd)
 }
 
@@ -180,7 +180,7 @@ func TestNextUnresolvedThread(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab}) // the conversation
 	m, cmd := key(m, runes("}"))
 	m = runAll(t, m, cmd)
-	if !m.prDiffView || pageRow(m, "one here") < 0 {
+	if !m.showingDiff() || pageRow(m, "one here") < 0 {
 		t.Errorf("from the conversation, the first in the diff:\n%s", strip2(m.View()))
 	}
 	m = threadsDiff(t, 190, 53, files, done)
@@ -234,13 +234,13 @@ func TestThreadJumpStaysWithRequestingReader(t *testing.T) {
 			} else {
 				cmd = reviewWebPress(t, &m, "reader", m.webFocus(), "}", true)
 			}
-			if !m.prDiffView {
+			if !m.showingDiff() {
 				t.Fatal("diff not opened")
 			}
 			if mode == "browser cancelled" || mode == "browser left diff" {
 				m, _ = key(m, runes("f"))
 				if mode == "browser cancelled" {
-					m, _ = key(m, runes("f"))
+					m, _ = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 				}
 			}
 			if mode == "browser switched PR" {
@@ -248,7 +248,7 @@ func TestThreadJumpStaysWithRequestingReader(t *testing.T) {
 			}
 			m = runAll(t, m, cmd)
 			if mode == "browser left diff" {
-				m = tap(t, m, runes("f"))
+				m = tap(t, m, runes("f"), runes("f"))
 			}
 			var target *prPlace
 			switch mode {

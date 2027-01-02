@@ -231,6 +231,9 @@ func TestWebCommentsAndClicksAfterDiffResize(t *testing.T) {
 			if mode == "click" {
 				click(seen, 0)
 			} else {
+				if m.webKeyMatches(webKeyMsg{key: runes("i"), focus: seen, size: size}) {
+					t.Fatal("accepted stale tell")
+				}
 				comment(seen, 0)
 			}
 			if mode == "changed head" {
@@ -246,7 +249,10 @@ func TestWebCommentsAndClicksAfterDiffResize(t *testing.T) {
 			if mode == "click" {
 				click(fresh, 3)
 			} else {
-				comment(fresh, 1)
+				if !m.webKeyMatches(webKeyMsg{key: runes("i"), focus: fresh, size: size}) {
+					t.Fatal("refused fresh tell")
+				}
+				comment(fresh, 2)
 			}
 		})
 	}
@@ -265,6 +271,9 @@ func TestWebSessionCommentAfterRewrap(t *testing.T) {
 	snap(118)
 	m.prScr.web.diffCur = 3
 	seen := snap(118)
+	if m.prScr.web.diffCache.targets[3].line != 2 {
+		t.Fatal("expected the second line before resizing")
+	}
 	press := func(focus string, k string, size int, want bool) {
 		t.Helper()
 		done := make(chan bool, 1)
@@ -281,7 +290,7 @@ func TestWebSessionCommentAfterRewrap(t *testing.T) {
 	press(snap(49), "c", 49, true)
 	press(snap(49), "c", 118, true) // text, even while resizing
 	press(snap(118), "R", 49, true)
-	if r := m.prScr.review; r == nil || r.post.Line != 1 || r.box.Value() != "cR" {
+	if r := m.prScr.review; r == nil || r.post.Line != 2 || r.box.Value() != "cR" {
 		t.Fatal("lost resized edit or changed its target")
 	}
 }

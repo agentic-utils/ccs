@@ -76,9 +76,18 @@ func (m *model) selectionMoved() {
 	}
 }
 
+// resetMessageWalk also covers mouse, search and browser selection changes.
+// A history jump records its destination before moving the selection.
+func (m *model) resetMessageWalk() {
+	if m.messageIndex != 0 && m.selectedSession() != m.messageAt {
+		m.messageIndex, m.messageAt = 0, ""
+	}
+}
+
 // syncChatDraft gives the message box the selected session's draft, keeping
 // the one it held with its own session.
 func (m *model) syncChatDraft() {
+	m.resetMessageWalk()
 	id := ""
 	if len(m.filtered) > 0 {
 		id = m.filtered[m.cursor].conv.SessionID

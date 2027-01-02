@@ -175,3 +175,4 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - ^T F while it's open starts a ^T chord that closes it
 
 The terminal and browser share ^X B. Only a successful sendDoneMsg marked fromBox puts its recipient first and resets the history cursor. Decisions handle the chord locally before the session list.
+Moving to a different session outside the history walk resets it, including after reaching the end.

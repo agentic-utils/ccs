@@ -245,6 +245,7 @@ type model struct {
 	chatInput       textinput.Model
 	messaged        []string // distinct recipients, newest first
 	messageIndex    int
+	messageAt       string         // selection while walking message history
 	chatFor         string         // the session chatInput's draft belongs to
 	restartDraftPID map[string]int // original process until the same session registers again
 
@@ -3425,7 +3426,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sendDoneMsg:
 		if msg.fromBox && msg.err == nil {
 			m.messaged = append([]string{msg.id}, slices.DeleteFunc(m.messaged, func(id string) bool { return id == msg.id })...)
-			m.messageIndex = 0
+			m.messageIndex, m.messageAt = 0, ""
 		}
 		m.sending = false
 		if !errors.Is(msg.err, sessions.ErrUnsent) {
@@ -3815,10 +3816,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^x b" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.message_back", stats.Key)
 			m.helpOpen = false
+			m.resetMessageWalk()
+			m.messageAt = m.selectedSession()
 			for m.messageIndex < len(m.messaged) {
 				id := m.messaged[m.messageIndex]
 				m.messageIndex++
 				if id != m.selectedSession() && slices.ContainsFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id }) {
+					m.messageAt = id
 					m.landOn(id)
 					return m, nil
 				}

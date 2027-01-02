@@ -199,3 +199,26 @@ func TestMessageBack(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageBackAfterManualMove(t *testing.T) {
+	m := tabModel(t)
+	start := selected(m)
+	for _, id := range []string{"menu", "live"} {
+		m.selectSession(id)
+		next, _ := m.Update(sendDoneMsg{id: id, fromBox: true})
+		m = next.(model)
+	}
+	for _, steps := range []int{2, 1, 3} {
+		m.selectSession(start)
+		for i := 0; i < steps; i++ {
+			m, _ = chord(m, "b")
+			want := "live"
+			if i > 0 {
+				want = "menu"
+			}
+			if selected(m) != want {
+				t.Fatalf("step %d after selecting %s: got %s want %s", i, start, selected(m), want)
+			}
+		}
+	}
+}

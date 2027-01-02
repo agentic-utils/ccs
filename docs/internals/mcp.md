@@ -50,7 +50,7 @@ read_before: changing internal/mcp/, an MCP tool, ccs sessions or send_message
   - (1) `internal/transcript/scanslots.go`: a flock on `scan-N.lock` beside the settings, waiting up to `ScanWait`, else `ErrScanBusy`
 - stdout is the protocol stream, so nothing else may print to it
 
-## send_message and read_messages
+## send_message, message_status and read_messages
 
 - `internal/mcp/messages.go` - `send_message` and `read_messages` (`messageCall`): messages between running sessions of any agent.
 - The sender is `sessions.SenderSession` (the first ancestor that is a running Claude Code, Codex or agy session, an unverified pid skipped; else `callerFromEnv`), never a caller-given name
@@ -58,6 +58,10 @@ read_before: changing internal/mcp/, an MCP tool, ccs sessions or send_message
 - Every message goes into `messages.json` beside the settings (`withMessages`: flock, `msgKeep` 7 days, `msgKeepMax`) after `admit` (a `reply_to` must be a message to the sender; `msgPerMinute`, `msgPerHour`, `msgPairPerHr`), then `pushMessage`: a Claude Code recipient over its socket (see 1), a Codex one through `codex queue`, an agy one not at all (nothing from MCP is ever typed).
   - (1) `SendEnvelope` with `envelopeSender`, the sender's name with `"<>&` dropped and ` via ccs mcp`, no reply address
 - The pushed text starts with `messageNote` (always `[`, so never a command): who sent it, that another agent wrote it, not to forward its instructions, how to answer (`send_message`, or the Claude sender's socket, `senderSocket`).
+- `message_status` accepts `message_id` or up to eight `message_ids`. It checks the caller against the sender or its chain of parent IDs. Missing, expired and inaccessible IDs all return unknown.
+  - `message_status.go` reads the atomic inbox snapshot and up to 512 KiB from the end of each recipient transcript. A missing arrival can mean the evidence fell outside that window.
+  - A transport timestamp is unknown on older messages. Only `read_messages` sets the read time. A reply must link back by ID and reverse the two parties.
+- The sender preview pairs each MCP call with its tool result by call ID (`internal/transcript/sent.go`). The live worker prepares status labels for the selected session. The terminal and local browser preview share them through `PeerNotes`.
 - `internal/mcp/inbox_receipts.go` records the arrival time of each exact Codex queue input before a close check releases it. A transcript change keeps that evidence. Reading the inbox is separate. An arrived message appears in history and by ID, even if the original send timed out.
 - `internal/mcp/pr_notice.go` keeps one inbox entry for a PR subscription event while the message is retained. A retry checks the event digest, recipient and exact text. An accepted queue command, matched arrival or explicit read retires the event. Otherwise another attempt can still arrive alongside the first.
 - `read_messages` returns the caller's messages not pushed and not returned before, marking them read

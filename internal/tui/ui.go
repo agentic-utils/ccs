@@ -172,8 +172,9 @@ type model struct {
 	launchCwd       string        // where it starts: the selected session's folder
 	errorMsg        string        // Show deletion/prune errors
 	brief           briefClock
-	noteMsg         string                        // errorMsg set by note(): information, not an error, so not red
-	preview         *previewCache                 // memoised preview lines for the selected conversation
+	noteMsg         string        // errorMsg set by note(): information, not an error, so not red
+	preview         *previewCache // memoised preview lines for the selected conversation
+	sentLabels      map[string]string
 	peerNotes       *peerLabelCache               // memoised peerLabels for the selected conversation
 	kidPRs          *childPRCache                 // memoised childPRs for the selected conversation
 	hits            *hitCounter                   // memoised per-query hit counts, keyed by SessionID
@@ -2799,6 +2800,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshDocuments(msg)
 		return m, nil
 	case liveMsg:
+		if !maps.Equal(m.sentLabels, msg.sentLabels) {
+			m.sentLabels = msg.sentLabels
+			if m.peerNotes != nil {
+				m.peerNotes.bySession = nil
+			}
+		}
 		m.expireUndos(time.Now())
 		if m.newUnknownLive(msg.live) {
 			m.agentsSoon = true // perhaps a claude --bg: say so without waiting a minute

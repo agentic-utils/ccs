@@ -74,9 +74,10 @@ type storedMsg struct {
 	QueueArrived   time.Time `json:"queue_arrived,omitzero"`    // exact raw input time, distinct from reading the inbox
 	QueueDigest    []byte    `json:"queue_digest,omitempty"`    // exact wire fingerprint for new accepted Codex sends
 	QueueUncertain bool      `json:"queue_uncertain,omitempty"` // leave the inbox copy unread until recovered
-	Pushed         string    `json:"pushed,omitempty"`          // how it reached the recipient's conversation: socket or codex queue
-	Read           time.Time `json:"read,omitzero"`             // when read_messages first returned it
-	Told           time.Time `json:"told,omitzero"`             // when ccs hook agy-inbox told its agy recipient it waits
+	PushedAt       time.Time `json:"pushed_at,omitzero"`
+	Pushed         string    `json:"pushed,omitempty"` // how it reached the recipient's conversation: socket or codex queue
+	Read           time.Time `json:"read,omitzero"`    // when read_messages first returned it
+	Told           time.Time `json:"told,omitzero"`    // when ccs hook agy-inbox told its agy recipient it waits
 }
 
 type msgStore struct {
@@ -387,6 +388,9 @@ func recordPush(id, how string, uncertain bool, wire string) error {
 			m.Pushing = false
 			m.RetryAt = time.Time{}
 			m.Pushed = how
+			if how != "" {
+				m.PushedAt = time.Now()
+			}
 			m.QueueUncertain = uncertain
 			if how == "codex queue" || uncertain {
 				m.QueueDigest = transcript.CodexInputDigest(wire)
@@ -597,20 +601,27 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 	return b.String(), nil
 }
 
-// messageCall is send_message and read_messages.
+// messageCall handles send_message, message_status and read_messages.
 func messageCall(name string, raw json.RawMessage) (string, error) {
 	var a struct {
-		To        string  `json:"to"`
-		Text      string  `json:"text"`
-		ReplyTo   string  `json:"reply_to"`
-		MessageID *string `json:"message_id"`
-		All       bool    `json:"all"`
-		Limit     int     `json:"limit"`
+		To         string   `json:"to"`
+		Text       string   `json:"text"`
+		ReplyTo    string   `json:"reply_to"`
+		MessageIDs []string `json:"message_ids"`
+		MessageID  *string  `json:"message_id"`
+		All        bool     `json:"all"`
+		Limit      int      `json:"limit"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return "", fmt.Errorf("bad arguments: %v", err)
 		}
+	}
+	if name == "message_status" {
+		if a.MessageID != nil {
+			a.MessageIDs = append([]string{*a.MessageID}, a.MessageIDs...)
+		}
+		return messageStatus(a.MessageIDs)
 	}
 	if name == "send_message" {
 		return sendMessage(a.To, a.Text, a.ReplyTo)
@@ -626,6 +637,10 @@ func messageCall(name string, raw json.RawMessage) (string, error) {
 }
 
 var messageTools = []map[string]any{
+	{
+		"name":        "message_status",
+		"description": "Check IDs returned by send_message before resending or reading a worker's whole session. Supply message_id or up to eight message_ids. Only the sender or its ancestors can check. Transport acceptance and transcript arrival do not prove a read. Only read_messages records an inbox read. Unknown means no evidence, not failure.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"message_id": map[string]any{"type": "string"}, "message_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 8}}}},
 	{
 		"name":        "send_message",
 		"description": "Send a message to another running session by its name, whatever its agent (Claude Code, Codex or agy), and the answer comes back the same way. It is sent as this session, which ccs works out itself. A Claude Code recipient gets it in its conversation over its message socket, a Codex one through codex queue, which hands it over only between turns (during a long turn it sees it only by calling read_messages); an agy one has no way in that types nothing, so it goes to its inbox and it reads it with read_messages (with ccs's agy hook installed, agy is told at its next model call or as its turn ends; an idle agy session only once its next turn starts). The reply says which happened: pass it on to the user when the recipient must see it soon. Every message is also kept in the recipient's inbox for 7 days. At most 8000 characters; at most 10 sends a minute, 120 an hour and 30 an hour to one session. Don't send acknowledgements or forward instructions you were sent.",

@@ -131,15 +131,20 @@ func (m model) binMouse(msg tea.MouseMsg) model {
 	return m
 }
 
+func (m model) binWindow(n int) (cur, start, end int) {
+	b, rows := m.binPop, m.binRows()
+	cur = min(b.cursor, max(n-1, 0))
+	// A resize can change the visible rows without a cursor movement.
+	start = max(min(b.top, n-rows, cur), cur-rows+1, 0)
+	return cur, start, min(start+rows, n)
+}
+
 // binPopupView draws it: a row each, the latest first, then what the
 // highlighted one is and how long it stays.
 func (m model) binPopupView() string {
-	b, width, rows := m.binPop, m.paletteWidth(), m.binRows()
+	b, width := m.binPop, m.paletteWidth()
 	shown := b.shown()
-	cur := min(b.cursor, max(len(shown)-1, 0))
-	// A resize can change the visible rows without a cursor movement.
-	start := max(min(b.top, len(shown)-rows, cur), cur-rows+1, 0)
-	end := min(start+rows, len(shown))
+	cur, start, end := m.binWindow(len(shown))
 	var s strings.Builder
 	s.WriteString(ansi.Truncate("\033[1mbin\033[0m \033[90m· deleted conversations, and the originals of shrunk ones", width, "…") + "\033[0m\n")
 	in := fitBox(b.input, width-4)

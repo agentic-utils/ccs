@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -90,12 +92,12 @@ func fromWatchWithin(urls []string, now time.Time, maxAge time.Duration) (map[st
 	var rest []string
 	for _, u := range urls {
 		w := st.PRs[u]
-		if w == nil || maxAge > 0 && w.State == "open" && now.Sub(w.readAt()) > maxAge {
+		if w == nil || w.State == "closed" && now.Sub(w.readAt()) >= EndCheckEvery || maxAge > 0 && w.State == "open" && now.Sub(w.readAt()) > maxAge {
 			rest = append(rest, u)
 			continue
 		}
 		info := watchedInfo(w)
-		if behind {
+		if behind && info.AsOf.IsZero() {
 			info.AsOf = cmp.Or(w.FullAt, st.Updated)
 		}
 		have[u] = info
@@ -110,6 +112,9 @@ func watchedInfo(w *WatchedPR) PRInfo {
 	info := PRInfo{Number: w.Number, Title: w.Title, State: strings.ToUpper(w.State), Draft: w.Draft, Watched: &c, Read: w.readAt(),
 		HeadRef: w.HeadRef, Head: w.Head, BaseRef: w.Base, AutoMerge: w.AutoMerge, AutoMergeMethod: w.AutoMergeMethod, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
 		Queued: w.Queued, HasQueue: w.HasQueue, QueueStuck: w.QueueStuck, Dequeued: w.Dequeued}
+	if w.DetailsFailed {
+		info.AsOf = w.readAt()
+	}
 	if w.Threads != nil {
 		info.Unresolved, info.Unanswered = *w.Threads, len(w.Unanswered)
 	}
@@ -121,7 +126,7 @@ func watchedInfo(w *WatchedPR) PRInfo {
 // covers: a serving ccs watch for the PRs it holds (fromWatchWithin), then
 // ccs prs's shared fetch while it is fresh (fromFetchWithin), then an answer
 // another ccs process (or this one) wrote to pr-known.json within
-// knownShare, or a merged or closed one whatever its age (fromKnownWithin).
+// knownShare, or a merged one whatever its age (fromKnownWithin).
 // Every answer is kept as the PR's last known status (keepKnownPRs). While GitHub
 // rate-limits the lookups or can't be reached, a PR it didn't answer gets its last known status
 // instead (lastKnown), marked AsOf, so a rate limit never hides what was
@@ -142,6 +147,15 @@ func lookupPRsWithin(gh string, urls []string, now time.Time, maxAge time.Durati
 	if shareLookups {
 		rest = fromFetchWithin(have, urls, rest, now, maxAge)
 		rest = fromKnownWithin(have, rest, now, maxAge)
+		// Share simultaneous misses. Stripe by first URL so independent batches
+		// can still run in parallel without creating a lock file per PR.
+		if len(rest) > 0 {
+			path := fmt.Sprintf("%s.%02x.lock", knownPRsPath(), crc32.ChecksumIEEE([]byte(rest[0]))%64)
+			if unlock, err := state.LockRecord(path); err == nil {
+				defer unlock()
+				rest = fromKnownWithin(have, rest, now, maxAge)
+			}
+		}
 	}
 	var err error
 	if len(rest) > 0 {
@@ -289,7 +303,7 @@ func fromFetchWithin(have map[string]PRInfo, urls, rest []string, now time.Time,
 
 // fromKnownWithin answers from pr-known.json for each PR of rest whose
 // kept answer is under knownShare old (and under maxAge, when set), or
-// merged or closed whatever its age, since those don't change. It returns
+// merged whatever its age. It returns
 // what is left for GitHub.
 func fromKnownWithin(have map[string]PRInfo, rest []string, now time.Time, maxAge time.Duration) []string {
 	if len(rest) == 0 {
@@ -303,7 +317,11 @@ func fromKnownWithin(have map[string]PRInfo, rest []string, now time.Time, maxAg
 	var left []string
 	for _, u := range rest {
 		k, ok := known[u]
-		if !ok || k.Info.State == "" || !k.Info.Final() && now.Sub(k.At) >= limit {
+		ttl := limit
+		if k.Info.State == "CLOSED" {
+			ttl = EndCheckEvery
+		}
+		if !ok || k.Info.State == "" || k.Info.State != "MERGED" && now.Sub(k.At) >= ttl {
 			left = append(left, u)
 			continue
 		}
@@ -369,6 +387,12 @@ func readKnownFile(path string) map[string]knownPR {
 func keepKnownPRs(got map[string]PRInfo, now time.Time) {
 	knownMu.Lock()
 	defer knownMu.Unlock()
+	unlock, err := state.LockRecord(knownPRsPath() + ".lock")
+	if err != nil {
+		state.LogActivity("pr lookups: locking known PRs: %v", err)
+		return
+	}
+	defer unlock()
 	m := readKnownPRs()
 	changed := false
 	for u, p := range got {

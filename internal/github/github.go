@@ -83,7 +83,11 @@ type WatchedPR struct {
 	Awaiting   bool             `json:"awaiting,omitempty"`   // needs_review emitted and no review_not_needed since
 	Ended      string           `json:"ended,omitempty"`      // when it merged or closed (RFC3339), to prune it later
 	UpdatedAt  string           `json:"updated_at,omitempty"` // GitHub's updatedAt from the search
-	FullAt     time.Time        `json:"full_at,omitzero"`     // when its details were last read
+
+	DetailsFailed bool `json:"details_failed,omitempty"` // search found it but the details request failed
+	ReviewFailed  bool `json:"review_failed,omitempty"`
+
+	FullAt time.Time `json:"full_at,omitzero"` // when its details were last read
 	// ReadAt is when the watcher last learned anything of it from GitHub: a
 	// full or partial read, or its end. The list compares it with its own
 	// lookups', so the newer answer wins (WatchedPR.readAt).
@@ -1148,8 +1152,12 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		openSet[p.URL] = true
 		n, o := details[i], old.PRs[p.URL]
 		if n == nil { // couldn't be read: keep what was known, report nothing but its merge order
-			if o != nil {
+			if o == nil || o.State != "open" {
+				p.State, p.DetailsFailed = "open", true
+				next.PRs[p.URL] = &p
+			} else {
 				c := *o
+				c.ReadAt, c.DetailsFailed = o.readAt(), true
 				c.FullAt = time.Time{}           // read at the next pass, streamed or not: an event may be behind this failed read
 				c.BlockedBy = order.unmet(p.URL) // a dependency declared since still holds it
 				c.ClosedAfter = order.closedAfter(p.URL)
@@ -1886,6 +1894,9 @@ func prRead(p WatchedPR, parts readParts) (*WatchedPR, error) {
 		parts |= partPull
 	}
 	n := p
+	if parts == partAll {
+		n.DetailsFailed = false
+	}
 	n.pullState, n.pullUpdatedAt = "", ""
 	n.conflictsUnknown, n.threadsUnknown, n.queueUnknown = true, true, true
 	if parts&partPull != 0 {
@@ -2064,8 +2075,10 @@ func readReviews(n *WatchedPR) error {
 	var reviews []prReview
 	var empty bool
 	n.threadsUnknown = true
+	n.ReviewFailed = false
 	if n.threadsCountable() {
 		if c, unanswered, decision, queue, err := unresolvedThreads(*n, &empty); err != nil {
+			n.ReviewFailed = true
 			empty = false
 			logUnlessOut(err, "pr watch: %s: counting review threads: %v", n.URL, err)
 		} else {
@@ -3142,6 +3155,9 @@ type PRsReport struct {
 // optional, the PR stands where its required checks put it, with the
 // optional failures named after.
 func (p *WatchedPR) status() (int, string) {
+	if p.DetailsFailed && p.readAt().IsZero() {
+		return PRWaiting, "details unavailable"
+	}
 	if p.onlyOptionalFailing() {
 		g, why := p.requiredOnly().status()
 		return g, withOptional(why, p.Optional)
@@ -3182,6 +3198,12 @@ func (p *WatchedPR) status() (int, string) {
 	case p.AutoMerge && (p.Review == "approved" || p.Review == ReviewNotRequired && p.mergeable()):
 		return PRWaiting, SetToAutoMerge
 	case p.Review == "approved", p.Review == ReviewNotRequired && p.mergeable():
+		if p.DetailsFailed {
+			return PRWaiting, "details unavailable"
+		}
+		if p.ReviewFailed {
+			return PRWaiting, "review status unavailable"
+		}
 		return PRReady, "ready to merge"
 	case len(p.StaleBy) > 0:
 		return PRWaiting, StaleApproval
@@ -3345,7 +3367,7 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 		for u, p := range s.PRs {
 			if p.State == "open" {
 				open[u] = p
-			} else {
+			} else if p.State == "merged" {
 				ended[u] = true
 			}
 		}
@@ -3403,13 +3425,13 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 	live := LiveAmong(claimPIDs(claims))
 	// A claimed PR not open in the list has ended, or isn't the author's:
 	// ask, at most every endCheckEvery (online only), so ended ones are dropped.
-	// One already known merged or closed (pr-known.json, lookupPRs's order) needs no asking.
+	// One already known merged (pr-known.json, lookupPRs's order) needs no asking.
 	if !offline {
 		known := loadKnownPRs()
 		var unknown []string
 		for u := range claims.Claims {
 			if open[u] == nil && !ended[u] {
-				if k, ok := known[u]; ok && k.Info.Final() {
+				if k, ok := known[u]; ok && k.Info.State == "MERGED" {
 					ended[u] = true
 					continue
 				}
@@ -3519,6 +3541,12 @@ func SavedBoard() (Board, map[string]PRInfo, bool) {
 func appendBoardRows(rep *PRsReport, open map[string]*WatchedPR, claims ClaimsFile, live map[int]PRClaim) {
 	for u, p := range open {
 		g, why := p.status()
+		if p.DetailsFailed {
+			rep.Stale = true
+			if at := p.readAt(); !at.IsZero() {
+				why += " · as of " + at.Local().Format("15:04")
+			}
+		}
 		row := PRRow{PR: u, Repo: p.Repo, Number: p.Number, Title: p.Title, Head: p.Head, NeedsReview: p.NeedsReview(), Group: groupNames[g], Status: why, OpenedBy: p.OpenedBy, Origin: p.Origin, BlockedBy: p.BlockedBy, WaitsOnClosed: p.ClosedAfter, CreatedAt: p.CreatedAt}
 		if p.onlyOptionalFailing() {
 			row.OptionalFailing = p.Optional

@@ -2537,6 +2537,27 @@ func (m model) previewHeaderUsage(conv transcript.Conversation, query string, us
 		if conv.Kind != transcript.KindSubagent && !isCloudRow(conv) && !onDefaultLogin(conv) { // a subagent runs on its session's; the default login's goes without saying
 			rows = append(rows, "\033[1;33mAccount:\033[0m "+accountOf(conv).String())
 		}
+		if cache := m.sessionCache(&conv); !cache.At.IsZero() {
+			now := frameNow().Local()
+			until, cold := cache.Expiry(now)
+			ttl := "1h"
+			if cache.Short > 0 {
+				ttl = "5m"
+			}
+			until = until.Local()
+			layout := "15:04"
+			if until.Year() != now.Year() {
+				layout = "Mon 2 Jan 2006 15:04"
+			} else if until.YearDay() != now.YearDay() {
+				layout = "Mon 2 Jan 15:04"
+			}
+			clock := until.Format(layout)
+			detail := "warm until " + clock + " (" + ttl + ")"
+			if cold > 0 {
+				detail = "cold since " + clock + " · next message reloads about " + transcript.FormatTokens(cold)
+			}
+			rows = append(rows, "\033[1;33mCache:\033[0m   "+detail)
+		}
 		if u := usage.details; u != "" {
 			rows = append(rows, "\033[1;33mUsage:\033[0m   "+u)
 		}
@@ -2583,7 +2604,7 @@ const (
 // the ^X F hint and, given one, when at the right edge. It's the same in both
 // states but for its glyph and hint, which are sized for the longer hint, so
 // nothing else on the line moves when the details open or close. It fits
-// paneWidth()-1; a narrow pane drops the hint first, then usage, size and the
+// paneWidth()-1; a narrow pane drops the hint first, then usage, cold, size and the
 // model, so the name is the last thing cut before the other facts (under 40
 // columns the time goes too), never the glyph.
 func (m *model) headerSummary(conv transcript.Conversation, query, when string) string {
@@ -2627,6 +2648,11 @@ func (m *model) headerSummaryCut(conv transcript.Conversation, query, when, usag
 	}
 	if usage != "" {
 		parts = append(parts, usage)
+	}
+	coldLabel := ""
+	if _, cold := m.sessionCache(&conv).Expiry(frameNow()); cold >= coldSummaryTokens {
+		coldLabel = "\033[" + amber + "mcold\033[0m"
+		parts = append(parts, coldLabel)
 	}
 	if cell := strings.TrimSpace(m.prCell(conv, true)); ansi.Strip(cell) != "" {
 		parts = append(parts, "PRs "+cell)
@@ -2675,7 +2701,7 @@ func (m *model) headerSummaryCut(conv transcript.Conversation, query, when, usag
 	if !showHint {
 		var ok bool
 		body, ok = fit(0)
-		for _, spare := range []string{usage, size, shortModel} { // in the details
+		for _, spare := range []string{usage, coldLabel, size, shortModel} { // in the details
 			if i := slices.Index(parts, spare); !ok && i >= 0 {
 				parts = slices.Delete(parts, i, i+1)
 				noSize = noSize || spare == size
@@ -3491,4 +3517,13 @@ func (m *model) toggleFinished(rows []linkItem, i int) bool {
 	m.linksCursor, m.linksSub, m.linksNavigating = i, 0, true
 	m.linksTop = m.linksView().start
 	return true
+}
+
+const coldSummaryTokens = 50_000
+
+func (m *model) sessionCache(c *transcript.Conversation) transcript.PromptCache {
+	if c.Kind != "" || m.chatStatus[c.SessionID].Status == "busy" {
+		return transcript.PromptCache{}
+	}
+	return c.PromptCache
 }

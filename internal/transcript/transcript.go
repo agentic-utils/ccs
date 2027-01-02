@@ -56,6 +56,8 @@ const CompactNote = "▸ compacted · summary of the conversation before"
 
 // Conversation represents a parsed conversation
 type Conversation struct {
+	PromptCache PromptCache `json:"-"`
+
 	SessionID      string     `json:"session_id"`
 	Title          string     `json:"title"`               // custom-title (user-set) or ai-title
 	IsCustomTitle  bool       `json:"is_custom_title"`     // true only when Title came from a user-set custom-title
@@ -158,8 +160,10 @@ type Conversation struct {
 
 // RawMessage represents the JSON structure in conversation files
 type RawMessage struct {
-	Type    string `json:"type"`
-	Subtype string `json:"subtype"` // system lines: turn_duration
+	Sidechain  bool   `json:"isSidechain"`
+	ParentTool string `json:"parent_tool_use_id"`
+	Type       string `json:"type"`
+	Subtype    string `json:"subtype"` // system lines: turn_duration
 	// DurationMs is a turn_duration line's: how long the turn took, the figure
 	// Claude Code's own "worked for" line shows.
 	DurationMs int64  `json:"durationMs"`
@@ -649,6 +653,13 @@ func applyRecord(conv *Conversation, line []byte, raw *RawMessage) bool {
 func parseLine(conv *Conversation, line []byte, raw *RawMessage) bool {
 	if err := json.Unmarshal(line, raw); err != nil {
 		return false
+	}
+	if !raw.Sidechain && raw.ParentTool == "" {
+		if raw.IsCompactSummary || raw.Type == "system" && raw.Subtype == "compact_boundary" {
+			conv.PromptCache = PromptCache{}
+		} else if raw.Type == "assistant" {
+			conv.PromptCache.observe(raw)
+		}
 	}
 	noteEnds(conv, line)
 	if len(raw.ForkedFrom) > 0 {

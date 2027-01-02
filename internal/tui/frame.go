@@ -43,7 +43,18 @@ func (m model) frameClock(now time.Time) int64 {
 	if m.fastClock(now) {
 		return now.UnixMilli() / int64(chatFastRefresh/time.Millisecond)
 	}
-	return now.Unix() / 60
+	// The selected prefix can expire between minute ticks, in two stages.
+	clock := now.Unix() / 60 * 4
+	if m.selectedSession() != "" {
+		p := m.sessionCache(&m.filtered[m.cursor].conv)
+		if _, cold := p.Expiry(now); cold > 0 {
+			clock++
+			if cold > p.Short {
+				clock++
+			}
+		}
+	}
+	return clock
 }
 
 // fastClock: something on screen changes with the time faster than a
@@ -122,6 +133,12 @@ func (m model) driftSig() uint64 {
 	}
 	when := func(t time.Time) { num(t.UnixNano()) }
 
+	if m.selectedSession() != "" {
+		p := m.sessionCache(&m.filtered[m.cursor].conv)
+		when(p.At)
+		num(int64(p.Hour))
+		num(int64(p.Short))
+	}
 	// What the handlers change.
 	num(int64(m.listGen))
 	num(int64(len(m.items)))

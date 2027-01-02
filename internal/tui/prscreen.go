@@ -1288,9 +1288,9 @@ func (m model) prScreenHints() string {
 		}
 	}
 	if m.width < 110 && !sc.pane && !sc.filtering && !m.needsSession() && sc.sel != "" {
-		pairs = []string{"f", prTabNames[m.nextPRView(false)], "d", "description or back"}
+		pairs = []string{"f", prTabNames[m.nextPRView(false)]}
 		pairs = append(pairs, decisions...)
-		pairs = append(pairs, "c", "comment", keyEsc, "back")
+		pairs = append(pairs, "d", "description or back", "c", "comment", keyEsc, "back")
 	}
 	if !sc.filtering {
 		pairs = slices.Insert(pairs, len(pairs)-2, "^T C", "settings")

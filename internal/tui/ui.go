@@ -434,6 +434,7 @@ type model struct {
 	webScrolled      webScrolled // the web page's last scroll of the PR screen
 	paneCols         int         // paneWidth's answer when set (the header pane's width)
 	// Each session's PRs (prs.go): what GitHub said, by address.
+	listPRs    github.PRSnapshot
 	prs        map[string]github.PRInfo
 	prNext     time.Time       // when the next round is due
 	prQueue    [][]string      // the round's requests not sent yet
@@ -2849,6 +2850,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshDocuments(msg)
 		return m, nil
 	case liveMsg:
+		m.listPRs = msg.listPRs
 		if !maps.Equal(m.sentLabels, msg.sentLabels) {
 			m.sentLabels = msg.sentLabels
 			if m.peerNotes != nil {

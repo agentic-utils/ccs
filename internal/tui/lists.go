@@ -286,6 +286,7 @@ func itemStatusTag(t sessions.Item, now time.Time) string {
 // listDetail is a list tab row's item as drawn in full (expandItem): what
 // goes before its text, the text, and what a one-line row cuts off.
 type listDetail struct {
+	prState   string
 	asOf      time.Time
 	source    sessions.ListOwner
 	lead      string // box and id: what blocks it has a line of its own (expandItem), so no itemStatusTag
@@ -348,6 +349,9 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 	open := t.Open()
 	linkLine = -1
 	if t.Link != "" {
+		if d.prState != "" {
+			lines = append(lines, pad+ansi.Truncate(d.prState, noteW, "…")+"\033[0m")
+		}
 		linkLine = len(lines)
 		on, off := linkOn, linkOff
 		if !open {
@@ -408,8 +412,8 @@ const notesMark = " · notes"
 // reads differently (a session that stopped, a blocker that ran out) is
 // drawn again.
 type itemKey struct {
-	lead, text, link, assignee, blocked, notes string
-	showNotes, showProgress                    bool
+	prState, lead, text, link, assignee, blocked, notes string
+	showNotes, showProgress                             bool
 }
 
 // itemLines is an open item drawn in full, not highlighted; more is how many
@@ -429,7 +433,7 @@ func (p *listPopup) openItemLines(d *listDetail, width int) itemLines {
 		p.drawn, p.drawnWidth = map[itemKey]itemLines{}, width
 	}
 	t := d.item
-	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(d.asOf), t.Notes, d.showNotes, d.showProgress()}
+	k := itemKey{d.prState, d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(d.asOf), t.Notes, d.showNotes, d.showProgress()}
 	e, ok := p.drawn[k]
 	if !ok {
 		e.lines, e.link = expandItem(d, width, false)
@@ -719,6 +723,27 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 					section: sec, group: who, groupN: len(g.Items), item: p.newListDetail(lead, t, name, sessions.ListOwner{Name: g.Key, ID: g.ID, List: g.List})})
 			}
 		}
+	}
+	now := time.Now()
+	for i := range out {
+		row := &out[i]
+		if row.item == nil || row.url == "" {
+			continue
+		}
+		info := m.listPRs.Lookup(row.url, now)
+		if live := m.prs[row.url]; live.State != "" && (info.State == "" || live.Read.After(info.Read)) {
+			info = live
+		}
+		if info.State == "" {
+			continue
+		}
+		glyph, colour := prLook(info)
+		label := m.prWhy(info)
+		if info.State == "OPEN" && label != "open" {
+			label = "open · " + label
+		}
+		row.item.prState = "\033[" + colour + "m" + glyph + " " + label + "\033[0m"
+		row.text += " " + row.item.prState
 	}
 	return out
 }

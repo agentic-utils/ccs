@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -263,5 +264,22 @@ func TestOlderAnswerNeverReplacesANewer(t *testing.T) {
 	}
 	if (PRInfo{State: "OPEN"}).Older(gh) || gh.Older(PRInfo{State: "OPEN"}) {
 		t.Error("an answer with no time is never older or newer")
+	}
+}
+
+func TestCachedPRs(t *testing.T) {
+	now := time.Now()
+	watchServing(t, false, now, map[string]*WatchedPR{prA: {URL: prA, State: "open", ReadAt: now.Add(-time.Hour)}})
+	snapshot := PRSnapshot{}.Refresh()
+	if p := snapshot.Lookup(prA, now); p.State != "OPEN" || p.AsOf.IsZero() {
+		t.Fatal(p)
+	}
+	keepKnownPRs(map[string]PRInfo{prA: {State: "MERGED"}}, now)
+	next := snapshot.Refresh()
+	if next.Lookup(prA, now).State != "MERGED" || next.Lookup("unknown", now).State != "" || snapshot.Lookup(prA, now).State != "OPEN" {
+		t.Fatal("refresh changed the wrong snapshot")
+	}
+	if again := next.Refresh(); reflect.ValueOf(again.known).Pointer() != reflect.ValueOf(next.known).Pointer() {
+		t.Fatal("unchanged known file parsed twice")
 	}
 }

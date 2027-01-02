@@ -142,3 +142,5 @@ ignores replies for an earlier popup. File checks run outside the registry
 lock. Under the lock, merge missing dates and expiries only into unchanged
 records. The open command captures the selected ID before any file or
 listener work starts.
+
+Linked PRs in ^O use PRSnapshot.Lookup and the current in-memory answer. Startup and the background live tick refresh the snapshot when file times or sizes change. Drawing never reads PR files. The status line belongs to the display cache only. Opening the link and the item’s completion state are independent.

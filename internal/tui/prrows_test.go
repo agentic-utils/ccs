@@ -77,7 +77,7 @@ func TestSessionWorkersByReadiness(t *testing.T) {
 	}
 }
 
-func TestPRTabOrderHoldsWhileOpen(t *testing.T) {
+func TestPRTabRegroupsWithoutLosingSelection(t *testing.T) {
 	m := gardenModel(t, 120)
 	urls := func(m model) (out []string) {
 		for _, l := range m.screenRows() {
@@ -92,7 +92,12 @@ func TestPRTabOrderHoldsWhileOpen(t *testing.T) {
 		at:                               {State: "OPEN", MergeState: "CLEAN", Title: "feat: a wider trellis"},
 		gardenURL + "garden-api/pull/12": {State: "MERGED", Title: "feat: replace the sample plant names"},
 	}})
-	if after := urls(m); !slices.Equal(before, after) || m.prRow() != at {
+	// The last draft is now ready and the first ready PR is merged.
+	// Only those two rows change places.
+	want := slices.Clone(before)
+	want[0], want[len(want)-1] = want[len(want)-1], want[0]
+	rows := m.screenRows()
+	if after := urls(m); !slices.Equal(want, after) || m.prRow() != at || rows[0].section != "ready" || rows[len(rows)-1].section != "done" {
 		t.Errorf("rows moved: %v then %v, on %s", before, after, m.prRow())
 	}
 	if v := strip2(m.View()); !strings.Contains(v, "garden-web#21") || !strings.Contains(v, "garden-api#12") {

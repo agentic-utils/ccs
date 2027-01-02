@@ -138,3 +138,4 @@ footer button { font: inherit; color: inherit; background: var(--panel); border:
 #recovery h2 { font-size: 1.1rem; margin: 0; }
 #recovered label { display: block; overflow-wrap: anywhere; }
 #recovered textarea { display: block; width: 100%; box-sizing: border-box; color: var(--fg); background: var(--bg); margin: .4rem 0 1rem; padding: .5rem; font: inherit; }
+#bottom.held { max-height: none; }

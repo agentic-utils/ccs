@@ -74,6 +74,7 @@
   // Keys go one request at a time, in order (fetches can land out of order),
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
+  let heldMouse = false, runOutput = false;
   let questionFocus = "", promptPg = false, sending = false, focus = "", prefix = "";
   // Move typing out of chat before waiting for a draft save or board
   // snapshot. Otherwise a fast Enter can submit the draft before the key.
@@ -425,7 +426,8 @@
     if (focus !== nextFocus) prefix = "";
     focus = nextFocus;
     questionFocus = s.screen?.focus || s.question || "";
-    promptPg = !!s.promptPg;
+    runOutput = !!s.runOutput;
+    promptPg = !!s.promptPg || runOutput;
     tabs = s.tabs || [];
     modal.classList.toggle("sessionTabs", tabs.length > 0 && !s.screen);
     lines(top, s.top);
@@ -477,7 +479,9 @@
     }
     const popup = !!(s.modal && s.modal.length);
     if (popup || changedSel || openingTabs?.sent || s.screen) openingTabs = null;
-    waiting = !popup && !!s.question && !changedSel && document.activeElement === box && !!box.value;
+    waiting = !s.exclusive && !popup && !!s.question && !changedSel && document.activeElement === box && !!box.value;
+    heldMouse = !!s.heldMouse && !waiting && !popup && !s.exclusive;
+    bottom.classList.toggle("held", heldMouse);
     lines(bottom, waiting ? ["Question waiting · esc to answer"] : s.bottom);
     if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
     // WebKit can send another key to a hidden textarea before focus
@@ -711,7 +715,7 @@
   // The message box: Enter sends through ccs's own box (a message, !cmd or
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
-    if (recovering || openingTabs || !modal.hidden) { e.preventDefault(); return; }
+    if (form.hidden || recovering || openingTabs || !modal.hidden) { e.preventDefault(); return; }
     const k = keyName(e);
     if (chord && k) { e.preventDefault(); press([k === "ctrl+c" ? "esc" : k], syncDraft()); chord = false; return; }
     if (["ctrl+k", "ctrl+u", "ctrl+w", "alt+backspace", "alt+y"].includes(k)) {
@@ -781,7 +785,7 @@
     if (e.key === "Escape") { e.preventDefault(); box.blur(); press(["esc"], syncDraft()); return; }
     const always = ["ctrl+p", "ctrl+n", "ctrl+z", "ctrl+x", "ctrl+t", "ctrl+o", "ctrl+f", "ctrl+r", "ctrl+l", "ctrl+s", "ctrl+g", "ctrl+y", "ctrl+]", "ctrl+\\", "up", "down"];
     const empty = ["alt+left", "alt+right", "?", "ctrl+b"];
-    if (always.includes(k) || (!box.value && empty.includes(k))) {
+    if ((runOutput && (k === "pgup" || k === "pgdown")) || always.includes(k) || (!box.value && empty.includes(k))) {
       e.preventDefault();
       if (k === "ctrl+x" || k === "ctrl+t") chord = k === "ctrl+t" ? "T" : "X";
       press([k], syncDraft()); // ccs has the text before a key that may move the selection
@@ -1030,7 +1034,19 @@
     if (!modal.hidden || e.target.closest("a") || e.target.closest(".fold")) return;
     if (sel && row?.dataset.id === sel) press(["enter"], syncDraft(), sel);
   });
-  bottom.addEventListener("click", () => body.focus());
+  function heldPointer(e, action) {
+    if (!heldMouse || chord || recovering) return;
+    e.preventDefault();
+    const mouse = {...cellAt(bottom, e), action};
+    post("/key?" + sizes(), {keys:[], mouse, focus, reader}).catch(showErr);
+  }
+  bottom.addEventListener("click", e => {
+    body.focus();
+    heldPointer(e, "focus");
+  });
+  bottom.addEventListener("wheel", e => {
+    if (e.deltaY && !e.ctrlKey) heldPointer(e, e.deltaY < 0 ? "up" : "down");
+  }, {passive:false});
   // Clicks the TUI answers, made here the same way: through the key that
   // does the same, so ccs decides as it does for its own click. The summary
   // line (the preview header's first) shows or hides the details (^X F);

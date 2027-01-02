@@ -360,7 +360,7 @@ func TestActiveModelFromRepliesAndSwitches(t *testing.T) {
 	if c.ActiveModel != "Opus 5.5 (1M context)" || !c.Model1M || transcript.ShortModel(*c) != "opus 5.5 1M" {
 		t.Errorf("after /model: %q 1M=%v short=%q", c.ActiveModel, c.Model1M, transcript.ShortModel(*c))
 	}
-	if !strings.Contains(strings.Join(sessionStats(*c), "\n"), "switched; last reply claude-sonnet-5") {
+	if !strings.Contains(strings.Join((&model{}).sessionStats(*c), "\n"), "switched; last reply claude-sonnet-5") {
 		t.Error("preview should say the model was switched since the last reply")
 	}
 	// A reply from the new model takes over, keeping the known 1M window.

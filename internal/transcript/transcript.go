@@ -131,6 +131,8 @@ type Conversation struct {
 	LoginWorkedTs string          // the last reply or /login: its login worked then
 	Pending       *toolCall       // the last tool call still without a result: what a waiting session asks about
 	PRs           []string        // its PRs, first touched first: Claude Code's pr-link records, and those gh pr create/merge printed (ghPRCall)
+	pendingSends  []pendingSend   // send_message calls awaiting their returned ID
+	HasSends      bool            `json:"-"` // refresh the selected session’s inbox labels on live ticks
 	GHCalls       []string        // gh pr create/merge calls awaiting their output
 	Artifacts     []Artifact      // claude.ai pages it published, opened or read with the Artifact tool, first touched first (artifacts.go)
 	artifactCalls []artifactCall  // Artifact calls awaiting their result
@@ -878,6 +880,9 @@ func trackTools(conv *Conversation, content json.RawMessage, ts string, line []b
 	for _, b := range blocks {
 		if b.Type == "tool_result" {
 			noteToolClosed(conv, b.ToolUseID)
+			if !b.IsError {
+				conv.sentResult(b.ToolUseID, b.Content, ts)
+			}
 			noteResult(conv, b.ToolUseID, b.Content)
 			noteScheduleResult(conv, b.ToolUseID, b.Content, b.IsError, line, ts)
 			noteArtifactResult(conv, b.ToolUseID, b.Content, b.IsError, line, ts)
@@ -903,6 +908,8 @@ func trackTools(conv *Conversation, content json.RawMessage, ts string, line []b
 			noteCloudCall(conv, call, ts)
 			if call.Name == "SendMessage" {
 				noteSent(conv, call.Input, ts) // drawn as a "To" message, not a tool call
+			} else if MessagesSession(call.Name) {
+				conv.sentCall(call.ID, call.Input)
 			} else if call.Name != "AskUserQuestion" || !noteAsk(conv, call, ts) {
 				NoteTool(conv, call.Name, toolArg(call.Input), ts)
 			}
@@ -2513,6 +2520,15 @@ func scanCodexRollout(path string, info os.FileInfo, cached parsedFile, save *co
 			switch p.Type {
 			case "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output":
 				conv.noteCodexActivity(ts)
+				if p.Type == "function_call" && MessagesSession(p.Name) && p.Name != "SendMessage" {
+					var args string
+					if json.Unmarshal(p.Args, &args) != nil {
+						args = string(p.Args)
+					}
+					conv.sentCall(p.CallID, json.RawMessage(args))
+				} else if p.Type == "function_call_output" {
+					conv.sentResult(p.CallID, p.CallOut, ts)
+				}
 			}
 		}
 		if rec.Type == "event_msg" && p.Type == "token_count" && p.RateLimits != nil {
@@ -3312,13 +3328,14 @@ var PeerFrom = regexp.MustCompile(`from-name="([^"]*)"`)
 // message, a key for its complete text (to find the other copy), and the
 // address it went to or came from.
 type PeerRef struct {
-	Idx      int    // in conv.Messages
-	Key      string // peerKey of its text
-	Sent     bool
-	Addr     string // sent: SendMessage's to; received: the sender's from="uds:…"
-	Name     string // received: the sender's from-name
-	at       int64  // Unix nanoseconds when known
-	previous uint64 // fingerprint of all earlier peer entries
+	MessageID string // returned by ccs send_message
+	Idx       int    // in conv.Messages
+	Key       string // peerKey of its text
+	Sent      bool
+	Addr      string // sent: SendMessage's to; received: the sender's from="uds:…"
+	Name      string // received: the sender's from-name
+	at        int64  // Unix nanoseconds when known
+	previous  uint64 // fingerprint of all earlier peer entries
 }
 
 // peerKey compares the complete text, including whitespace. Keep a fixed

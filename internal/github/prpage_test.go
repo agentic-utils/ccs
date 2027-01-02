@@ -146,3 +146,39 @@ func TestSavedPageWithoutHunksIsReadAgain(t *testing.T) {
 		t.Error("with it, the saved page serves")
 	}
 }
+
+func TestApprovalAfterBaseUpdates(t *testing.T) {
+	raw := strings.Replace(pageAnswer, `"author":null`, `"author":null, "baseRefName":"main","baseRef":{"target":{"history":{"nodes":[{"oid":"base"}]}}},
+ "latestOpinionatedReviews":{"totalCount":2,"nodes":[{"state":"APPROVED","author":{"login":"ana"},"commit":{"oid":"old"}},{"state":"APPROVED","author":{"login":"checks","__typename":"Bot"},"commit":{"oid":"abc"}}]},
+ "commits":{"nodes":[{"commit":{"oid":"abc","parents":{"totalCount":2,"nodes":[{"oid":"old"},{"oid":"base"}]}}}]}`, 1)
+	for _, base := range []string{"base", "unrelated"} {
+		p, err := parsePRPage(pageURL, []byte(strings.Replace(raw, `"oid":"base"`, `"oid":"`+base+`"`, 1)), time.Time{})
+		if err != nil || len(p.Approvals) != 2 || p.Approvals[0].Behind != 1 || !p.Approvals[1].Bot || (p.Approvals[0].OnlyBase == "main") != (base == "base") {
+			t.Fatalf("%+v %v", p.Approvals, err)
+		}
+	}
+}
+
+func TestOldApprovalsNeedAccountTypes(t *testing.T) {
+	old := state.SettingsPath
+	state.SettingsPath = t.TempDir() + "/settings.json"
+	t.Cleanup(func() { state.SettingsPath = old })
+	p := PRPage{URL: pageURL, OpinionsRead: true, Approvals: []PageApproval{{Login: "checks", Bot: true}}}
+	for _, known := range []bool{false, true} {
+		p.ApprovalKindsRead = known
+		if err := WriteJSON(prPageFile(pageURL), p); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := CachedPRPage(pageURL); ok != known {
+			t.Fatalf("known=%v cached=%v", known, ok)
+		}
+	}
+}
+
+func TestApprovalFromDeletedAccount(t *testing.T) {
+	raw := strings.Replace(pageAnswer, `"author":null`, `"author":null,"latestOpinionatedReviews":{"totalCount":1,"nodes":[{"author":null,"state":"APPROVED","commit":{"oid":"abc"}}]}`, 1)
+	p, err := parsePRPage(pageURL, []byte(raw), time.Time{})
+	if err != nil || len(p.Approvals) != 1 || !p.Approvals[0].Deleted {
+		t.Fatalf("%+v %v", p.Approvals, err)
+	}
+}

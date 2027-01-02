@@ -85,6 +85,7 @@ var paletteNames = map[string]struct{ name, words string }{
 	"^X P":       {"pin or unpin", "favourite top"},
 	"^X R":       {"restart session", "resume reload"},
 	"^X S":       {"send queued message", "now"},
+	"^X B":       {"last messaged session", "back previous recipient history"},
 	"^X W":       {"hand over and close", "wrap up parent"},
 	"^X X":       {"shrink its file", "prune compact file size disk"},
 	"^X ^C":      {"interrupt turn", "stop cancel escape"},

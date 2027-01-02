@@ -58,7 +58,16 @@ func testAsideBoard(t *testing.T, tab string) {
 	m := openBoardKey(t, listModel(t))
 	m.showPRView(tab)
 	u := m.prRow()
+	p := m.prs[u]
+	p.Watched = nil
+	p.HumanApproval = "approved, older commit"
+	m.prs[u] = p
 	m, _ = chord(m, "p")
+	row, _ := m.boardRow(u)
+	title, _ := m.boardLines(row, "", time.Now(), m.prListWidth())
+	if !strings.Contains(strip2(title), "put aside · approved, older commit") {
+		t.Fatal(strip2(m.View()))
+	}
 	if !strings.Contains(strip2(m.View()), "put aside") || !strings.Contains(prChordView(m), "bring back") || m.prRow() != u {
 		t.Fatal(strip2(m.View()))
 	}

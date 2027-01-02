@@ -914,6 +914,38 @@ test("cut and restore edit the draft without sending keys to the session", async
   }
 });
 
+test("held wheel batches by distance, waits for replies and drops stale movement", async () => {
+  const p = page(), bottom = p.document.getElementById("bottom");
+  const show = focus => p.show("one", "", false, {box:false, heldMouse:true, focus});
+  const wheel = (deltaY, deltaMode = 0) => bottom.fire("wheel", {deltaY, deltaMode, clientX:10, clientY:10});
+  show("first");
+  for (let i = 0; i < 170; i++) wheel(0.5);
+  assert.equal(p.requests.length, 0);
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.requests[0].body.mouse.rows, 5);
+  for (let i = 0; i < 60; i++) { wheel(-1); p.tick(); }
+  assert.equal(p.requests.length, 1);
+  p.requests[0].resolve({ok:true, status:204});
+  await settle();
+  p.tick();
+  await settle();
+  assert.equal(p.requests[1].body.mouse.rows, -3);
+  wheel(-8);
+  p.requests[1].resolve({ok:true, status:204});
+  await settle();
+  show("second");
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 2);
+  wheel(2, 1);
+  p.tick();
+  await settle();
+  assert.equal(p.requests[2].body.mouse.rows, 2);
+  assert.equal(p.requests[2].body.focus, "second");
+});
+
 test("popup wheel batches distance, waits for replies and drops stale motion", async () => {
   const p = page();
   const show = popupToken => p.show("A", "", false, {modal:["help"], popupToken});
@@ -943,10 +975,20 @@ test("popup wheel batches distance, waits for replies and drops stale motion", a
   await settle();
   assert.equal(p.requests[1].body.n, -1);
   wheel(200);
-  show("two");
+  p.show("A", "", false, {box:false, heldMouse:true, focus:"question"});
+  p.document.getElementById("bottom").fire("wheel", {deltaY:2, deltaMode:1, clientX:10, clientY:10});
   p.requests[1].resolve({ok:true,status:204});
   await settle();
   p.tick();
   await settle();
-  assert.equal(p.requests.length, 2);
+  assert.equal(p.requests.length, 3);
+  assert.equal(p.requests[2].body.mouse.rows, 2);
+  p.requests[2].resolve({ok:true,status:204});
+  await settle();
+  show("two");
+  wheel(200);
+  show("three");
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 3);
 });

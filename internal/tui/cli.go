@@ -342,6 +342,7 @@ Key bindings:
                   does for 3 days
   Ctrl+X O        Go to its tab (iTerm tab or tmux pane), or resume it in one;
                   works while its question has the keys (Enter answers there)
+  Ctrl+X B        Go back through sessions you messaged from the box.
   Ctrl+X K        Close it and its tab. Claude can take up to 2m to hand over.
                   Codex and agy get no final turn. Mid-task, y closes and f skips
                   handover. Ctrl+Z resumes the session.
@@ -431,7 +432,9 @@ Key bindings:
                   --owner, your PRs elsewhere too, their checks not looked
                   up), the
                   selected one on the right as you move, no Enter needed:
-                  details over activity, newest first. Press d for the
+                  details over activity, newest first. Row approvals
+                  count people. Details show the commit each approved
+                  and list bots separately. Press d for the
                   description and again to return. Click +N more there
                   for all failing checks. Its keys
                   are its own: ↑↓ (j/k) move, g/G first/last, / filters, s

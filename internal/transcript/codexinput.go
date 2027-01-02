@@ -450,7 +450,7 @@ func QueuedTextsArrived(id string, sends []QueuedText) []bool {
 	br := bufio.NewReaderSize(f, 1<<20)
 	for {
 		line, err := br.ReadBytes('\n')
-		if text, at, kind, ok := codexUserText(line); ok {
+		if text, at, kind, ok := CodexUserText(line); ok {
 			for i, q := range sends {
 				if !byKind[kind][i] && q.is(text, at) {
 					byKind[kind][i], arrived[i] = true, true
@@ -464,9 +464,9 @@ func QueuedTextsArrived(id string, sends []QueuedText) []bool {
 	}
 }
 
-// codexUserText is the text of a rollout line that is a user input, and
+// CodexUserText is the text of a rollout line that is a user input, and
 // which of its two records it is: 0 the event, 1 the response item.
-func codexUserText(line []byte) (text string, at time.Time, kind int, ok bool) {
+func CodexUserText(line []byte) (text string, at time.Time, kind int, ok bool) {
 	if !bytes.Contains(line, []byte(`"user_message"`)) && !bytes.Contains(line, []byte(`"user"`)) {
 		return "", at, 0, false
 	}

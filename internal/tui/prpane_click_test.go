@@ -43,7 +43,7 @@ func TestClickInThePRPane(t *testing.T) {
 	if m = clickOn(t, m, "Ship it."); m.prScr.showResolved {
 		t.Error("a click on anything else only gives the pane the keys")
 	}
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m, cmd := key(m, runes("n"))
 	m = runAll(t, m, cmd)
 	m = clickOn(t, m, "+new line")
 	lines, _, _ := m.diffLines(m.prPaneWidth())

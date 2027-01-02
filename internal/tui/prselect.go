@@ -22,6 +22,10 @@ func (m model) prSections() []prSection {
 		return nil
 	}
 	top, rows := sideHead+1, m.prBodyRows()
+	if m.actionsVisible() {
+		p := sc.actionPart(rows)
+		return []prSection{{selPRActivity, top, rows, p.at, p.lines}}
+	}
 	if m.showingDiff() {
 		lines, _, _ := m.diffLines(m.prPaneWidth())
 		return []prSection{{selPRDiff, top, rows, min(max(sc.diffScroll, 0), max(len(lines)-1, 0)), lines}}

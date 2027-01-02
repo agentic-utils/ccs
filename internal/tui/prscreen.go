@@ -32,7 +32,7 @@ import (
 //     the PR shows at once (its details, the page saved on disk, files read
 //     this run), and GitHub is asked once the selection has rested
 //     previewDebounce (prSettledMsg), as the session preview waits.
-//   - f cycles through conversation, description and diff, keeping each view's place. Tab and
+//   - f cycles through conversation, description, diff and actions, keeping each view's place. Tab and
 //     Shift+Tab do the same except in ^O, where they switch session tabs.
 //   - list: ↑↓ (j/k, ^P/^N) move, Enter or → gives the right pane the keys,
 //     / filters the rows (Enter or Esc leaves the box), r asks for the rows
@@ -67,6 +67,7 @@ const diffMaxLines = 4000
 
 // prScreen is the PR screen's state while it is open.
 type prScreen struct {
+	actions      *actionView
 	jobs         *jobMenu
 	typing       webTyping
 	editRev      uint64 // distinguish cancelling an edit and re-entering the same text
@@ -90,18 +91,19 @@ type prScreen struct {
 // prPlace is one reader's place on the screen, the terminal's or the web
 // page's: a row number means nothing at another width.
 type prPlace struct {
-	actCur     int
-	top        int    // the first list row in view
-	pageScroll int    // the activity's first line in view
-	descScroll int    // the description's
-	newerThan  string // the entry that was the newest when others came in above the view
-	anchor     int    // the activity row that stays put when its lines are drawn again: a clicked one, else the top
-	wantThread bool   // waiting for the files to jump to the first unresolved comment
-	diffScroll int
-	diffCur    int          // the diff row the cursor is on while the pane has the keys: what c comments on
-	cache      *prPageCache // the page's drawn lines, kept between frames
-	diffCache  *prDiffCache // the diff's drawn lines
-	size       webSize      // the web page's size, zero for the terminal, whose own is the model's
+	actionCur, actionAt int
+	actCur              int
+	top                 int    // the first list row in view
+	pageScroll          int    // the activity's first line in view
+	descScroll          int    // the description's
+	newerThan           string // the entry that was the newest when others came in above the view
+	anchor              int    // the activity row that stays put when its lines are drawn again: a clicked one, else the top
+	wantThread          bool   // waiting for the files to jump to the first unresolved comment
+	diffScroll          int
+	diffCur             int          // the diff row the cursor is on while the pane has the keys: what c comments on
+	cache               *prPageCache // the page's drawn lines, kept between frames
+	diffCache           *prDiffCache // the diff's drawn lines
+	size                webSize      // the web page's size, zero for the terminal, whose own is the model's
 }
 
 // places is both readers' places, for what moves each: another PR, say.
@@ -239,6 +241,7 @@ func (m *model) setPRRow(u string) {
 		m.prActNote, m.prActBad = "Selection changed · cancelled action on "+github.PRName(a.url), true
 	}
 	sc.jobs = nil
+	sc.actions = nil
 	sc.sel = u
 	m.sel = previewSel{}
 	sc.threadFlips = nil
@@ -313,6 +316,15 @@ func (m *model) prPaneFetch() tea.Cmd {
 	sc := m.prScr
 	if sc == nil || sc.sel == "" {
 		return nil
+	}
+	if m.actionsVisible() && m.pageHead(sc.sel) != "" {
+		if a := sc.actions; a != nil && a.head == m.pageHead(sc.sel) && a.loaded {
+			return nil
+		}
+		if st := m.prPages[sc.sel]; st != nil && st.page.Head != "" && m.prs[sc.sel].MergeHead() != "" && m.prs[sc.sel].MergeHead() != st.page.Head {
+			return m.pageCmd(sc.sel, true)
+		}
+		return m.actionsFetch()
 	}
 	page := m.pageCmd(sc.sel, false)
 	if page == nil && !m.prPages[sc.sel].busy { // what's held is current: anything read later is news
@@ -550,6 +562,16 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 	if sc == nil || sc.sel != msg.url {
 		return nil
 	}
+	if m.actionsVisible() {
+		if m.pageHead(msg.url) == "" {
+			sc.actions = &actionView{problem: "PR head unavailable · r retry"}
+			return nil
+		}
+		if a := sc.actions; a != nil && a.head == m.pageHead(msg.url) && a.loaded {
+			return nil
+		}
+		return m.actionsFetch()
+	}
 	if sc.follow {
 		sc.pageTop()
 		sc.follow = false
@@ -729,6 +751,31 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.needsSession() { // the right side is a session's
 		return m.needsSessionKey(k, msg)
 	}
+	if m.actionsVisible() && sc.pane {
+		switch k {
+		case "o", "enter":
+			return m, m.actionChoose(k == "o")
+		case "esc":
+			if a := sc.actions; a != nil && a.id != 0 {
+				sc.actions = &actionView{head: a.head, jobs: a.jobs, loaded: true}
+				sc.actions.build()
+				for i, j := range a.jobs {
+					if j.ID == a.id {
+						sc.actionTop(i)
+						break
+					}
+				}
+				return m, m.actionsFetch()
+			}
+		case "r":
+			if m.pageHead(sc.sel) == "" {
+				return m, m.pageCmd(sc.sel, true)
+			}
+			return m, m.actionsFetch()
+		case "c", "R", "t", "{", "}":
+			return m, nil
+		}
+	}
 	switch k {
 	case "m": // mark or unmark the selected PR (prbatch.go)
 		m.markPR()
@@ -856,8 +903,8 @@ func (m model) prView() string {
 func (m model) showingDiff() bool        { return m.prView() == partDiff }
 func (m model) showingDescription() bool { return m.prView() == partDesc }
 
-var prViews = []string{partAct, partDesc, partDiff}
-var prTabNames = map[string]string{partAct: "conversation", partDesc: "description", partDiff: "diff"}
+var prViews = []string{partAct, partDesc, partDiff, partActions}
+var prTabNames = map[string]string{partAct: "conversation", partDesc: "description", partDiff: "diff", partActions: "actions"}
 
 func (m model) nextPRView(reverse bool) string {
 	i := slices.Index(prViews, m.prView())
@@ -873,6 +920,7 @@ func (m *model) showPRView(view string) tea.Cmd {
 	if view == partDesc {
 		m.prDescBack = m.prView()
 	}
+	m.prScr.actions = nil
 	m.prTab = view
 	if m.showingDiff() {
 		stats.Record("tui.pr_diff", stats.Key)
@@ -962,6 +1010,10 @@ func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 	// move is a key's movement: of the cursor in the diff (the view
 	// following it), of the view in the conversation
 	move := func(n int) {
+		if m.actionsVisible() {
+			m.actionMove(n)
+			return
+		}
 		if m.showingDiff() {
 			m.moveDiffCursor(n)
 		} else if !m.showingDescription() {
@@ -1009,6 +1061,10 @@ func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 
 // scrollPane scrolls whichever view the right pane shows n rows.
 func (m *model) scrollPane(n int) {
+	if m.actionsVisible() {
+		m.actionMove(n)
+		return
+	}
 	if m.showingDiff() {
 		m.scrollDiff(n)
 	} else {
@@ -1237,6 +1293,8 @@ func (m model) prScreenHints() string {
 		// The picker consumes the keys. A narrow screen or an active filter
 		// must not replace these with actions on the underlying PR.
 		return "\033[90m" + hints("↑↓", "choose", keyEnter, "open", keyEsc, "back") + "\033[0m"
+	case m.actionsVisible() && sc.pane && !sc.filtering:
+		return hints("↑↓", "move", keyEnter, "job / fold", "o", "GitHub", keyEsc, "back", "f", "conversation")
 	case sc.filtering:
 		pairs = []string{"type", "filter", keyEnter + "/" + keyEsc, "done"}
 	case m.needs != nil && m.needsNoSession() && sc.sel == "": // nothing listed
@@ -1406,10 +1464,10 @@ func (m model) prViewTabs(width int) (string, map[string]string) {
 	var tabs []string
 	for _, view := range prViews {
 		name := prTabNames[view]
-		if width < 54+len(shortcut) && m.showingDiff() || width < 36+len(shortcut) {
-			name = map[string]string{partAct: "thread", partDesc: "desc", partDiff: "diff"}[view]
-			if width < 26 {
-				name = map[string]string{partAct: "C", partDesc: "D", partDiff: "F"}[view]
+		if width < 54+len(shortcut) && m.showingDiff() || width < 48+len(shortcut) {
+			name = map[string]string{partAct: "thread", partDesc: "desc", partDiff: "diff", partActions: "actions"}[view]
+			if width < 32+len(shortcut) {
+				name = map[string]string{partAct: "C", partDesc: "D", partDiff: "F", partActions: "A"}[view]
 			}
 		}
 		switch {
@@ -1719,6 +1777,14 @@ func (m *model) clickPRPane(x, y int) {
 	if row < 1 || row > m.prBodyRows() {
 		return
 	}
+	if m.actionsVisible() {
+		p := sc.actionPart(m.prBodyRows())
+		if at := p.at + row - 1; at < len(p.lines) {
+			sc.actionCur = at
+			sc.settle = m.actionChoose(false)
+		}
+		return
+	}
 	var line string
 	anchor := 0
 	if m.showingDiff() {
@@ -1789,17 +1855,21 @@ func (m model) prScreenShortcuts() [][2]string {
 	}
 	if !sc.filtering {
 		out = append(out, [2]string{"", "reading the selected PR, from the list or the pane"})
-		add("drag", "copy text from the PR conversation, description or diff on release")
+		add("drag", "copy text from the PR conversation, description, diff or actions on release")
 		if m.sessionScreen() {
 			add(keyTab+" shift+tab", "next / previous session tab")
-			add("f", "cycle conversation, description and diff")
+			add("f", "cycle conversation, description, diff and actions")
 		} else {
-			add(keyTab+" f", "cycle conversation, description and diff (Shift+Tab backwards)")
+			add(keyTab+" f", "cycle conversation, description, diff and actions (Shift+Tab backwards)")
 		}
 		if !m.sessionScreen() {
 			add("^O", "show session PRs")
 		}
-		if len(m.jobTargets()) > 1 {
+		if m.actionsVisible() && sc.pane {
+			add(keyEnter, "open job or fold / unfold step")
+			add(keyEsc, "return to jobs")
+			add("o", "open job on GitHub")
+		} else if len(m.jobTargets()) > 1 {
 			add("o", "choose the PR or a failed job to open")
 		} else {
 			add("o", "open in the browser")

@@ -305,16 +305,21 @@
       const rows = (p.same ? partLines.get(p.name) : p.lines || []).slice();
       // The cursor is decoration. Replacing the text under a native
       // selection as the cursor moves discards the selection.
-      const cursor = p.cur >= 0 && p.cur < rows.length;
+      const cursor = p.cur >= 0 && p.cur < (p.total || rows.length);
       if (cursor) el.style.setProperty("--cursor-top", (lh * p.cur) + "px");
       if (p.box) rows.splice(p.under + 1, 0, ...p.box);
       el.style.height = (lh * p.rows) + "px";
       el.className = p.name ? (cursor ? "scrollPart hasCursor" : "scrollPart") : "";
       // scrollDiff allows even the final row at the top. Leave room
       // below it without adding selectable text or shifting line numbers.
-      const tail = p.name === "diff" ? Math.max(0, p.rows - 1) : 0;
+      const tail = p.total ? p.total - (p.from || 0) - rows.length :
+        p.name === "diff" ? Math.max(0, p.rows - 1) : 0;
       el.style.setProperty("--diff-tail", (lh * tail) + "px");
-      lines(el, rows.map(l => l || " "));
+      const visible = rows.map(l => l || " ");
+      // A block spacer preserves native scrolling without placeholder text.
+      if (p.from && visible.length) visible[0] = '<span class="logSpacer" style="height:' +
+        (lh * p.from) + 'px"></span>' + visible[0];
+      lines(el, visible);
       // Ignore earlier snapshots only while this reader is scrolling
       // the same section. A new focus or another reader's newer scroll
       // takes precedence. Element.part is a native DOMTokenList.

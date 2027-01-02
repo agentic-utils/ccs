@@ -247,7 +247,7 @@ func TestPRScreenFollowsTheSharedState(t *testing.T) {
 	}
 }
 
-// Shift+Tab goes back to the diff: every file in one stream with a
+// Two Shift+Tabs go back to the diff: every file in one stream with a
 // header row each, coloured, review threads at their lines, the heading
 // naming the file and hunk in view. ] and [ move by hunk, n and p by file,
 // all from the list; Tab back keeps each view's place and reads nothing
@@ -259,6 +259,7 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 	m := listModel(t)
 	m.height = 60
 	m = openBoardKey(t, m)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	m = runAll(t, m, cmd)
 	if !m.showingDiff() || *files != 1 || m.prScr.pane {
@@ -306,6 +307,7 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 		t.Errorf("p back to the first file: %d", m.prScr.diffScroll)
 	}
 	m, _ = key(m, runes("n"))
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyTab})
 	if m.showingDiff() || cmd != nil {
 		t.Fatalf("tab wraps back, reading nothing held current: diff %v", m.showingDiff())
@@ -313,6 +315,7 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 	if v := strip2(m.View()); !strings.Contains(v, "activity ·") {
 		t.Errorf("the conversation again:\n%s", v)
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	if cmd != nil || *files != 1 || m.prScr.diffScroll != starts[1] {
 		t.Errorf("files held at the same head aren't read again, and the diff keeps its place: %d reads, scroll %d", *files, m.prScr.diffScroll)
@@ -761,7 +764,7 @@ func TestPRScreenHelp(t *testing.T) {
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, runes("?"))
 	v := strip2(m.View())
-	if !m.helpOpen || !strings.Contains(v, "PR list and pane") || !strings.Contains(v, "cycle conversation, description and diff") {
+	if !m.helpOpen || !strings.Contains(v, "PR list and pane") || !strings.Contains(v, "cycle conversation, description, diff and actions") {
 		t.Errorf("the screen's keys:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})

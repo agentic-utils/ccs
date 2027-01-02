@@ -83,6 +83,10 @@ func TestPRPageTabs(t *testing.T) {
 			t.Fatal("activity moved")
 		}
 		m = tap(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		if !m.actionsVisible() {
+			t.Fatal("expected actions")
+		}
+		m = tap(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
 		m = tap(t, m, runes("d"))
 		if !m.showingDescription() || m.prScr.descScroll != 3 {
 			t.Fatal("description moved")
@@ -90,6 +94,10 @@ func TestPRPageTabs(t *testing.T) {
 		m = tap(t, m, runes("d"))
 		if !m.showingDiff() {
 			t.Fatal("return to diff")
+		}
+		m = tap(t, m, runes("f"))
+		if !m.actionsVisible() {
+			t.Fatal("actions after diff")
 		}
 		m = tap(t, m, runes("f"))
 		if m.prView() != partAct {

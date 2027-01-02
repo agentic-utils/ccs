@@ -53,7 +53,7 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - links are `<a>`s and the wheel scrolls each pane natively.
 - A double-click sends a separate Enter tagged with the row that was clicked. Only that row with the list active can accept it. A review, question or confirmation still accepts a deliberate keyboard Enter.
 - The page's theme is the system's or the footer button's pick (`data-theme`, localStorage).
-- `webPresses` turns a help entry's key into presses for the page's keys panel; a ^O ^X entry presses ^O alone, as the rest would act on a PR not chosen yet.
+- `webPresses` checks the complete sequence in `actionKeys` before offering a button. A refused key disables the whole sequence. Overview actions stop at ^O so the user sees the PR first. `actionChoices` separates alternatives on a single help line. The textarea keeps its own cut buffer for this browser tab.
 - Every request is under `/p/<token>/` (`strip`), Host-checked (`webLocalHost`), and every POST needs Origin, Sec-Fetch-Site, `X-CCS-CSRF` (`csrfFor`) and JSON (`postRefusal`, `webBody`), rate-limited (`webLimit`).
 - Tests stub `webOpen`
 - `webDefault` is a var for them
@@ -107,3 +107,9 @@ the next process can rebind the same loopback address. After about five
 seconds of failed polls the page warns that updates have stopped and keeps
 the last rendering visible. Successful polls clear the warning. Table
 alignment uses HTML align attributes because the CSP blocks inline styles.
+
+In Needs you and All PRs the selected PR's snapshot carries the label
+for putting it aside or bringing it back. Its button sends the same
+Ctrl+X P sequence as the keyboard, including the focus from the frame
+the user saw. A change to the shared marks file advances the view
+generation so an open page updates without a reload.

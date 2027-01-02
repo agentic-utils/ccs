@@ -548,6 +548,7 @@ type webSnap struct {
 }
 
 type webRowSnap struct {
+	aside  string
 	id     string
 	header string // a section's or folder's header, or a fold line
 	fold   string // a fold line: the session whose closed sessions it opens
@@ -569,6 +570,24 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		return nil
 	}
 	s := &webSnap{boxReturn: m.webBoxReturn, listCols: min(webMaxListCols, sidebarSized(req.topCols, m.sidebarOffset)), gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
+	if m.back != nil {
+		s.keys = [][2]string{{"enter", "send"}, {"esc", "drop this message"}}
+	} else if m.decs != nil {
+		s.keys = [][2]string{
+			{"^X B", "send this decision back"},
+			{"^X O", "open its link"},
+			{"↑↓ j k", "move through decisions"},
+			{"pgup pgdn", "move a page"},
+			{"tab shift+tab", "change tab"},
+			{"enter", "go to its session"},
+			{"esc", "close decisions"},
+		}
+	} else if m.prScr != nil && !m.prScr.filtering && !m.needsSession() {
+		s.keys = append(s.keys, [2]string{"M", "mark or unmark all ready PRs"})
+		if !m.prScr.pane {
+			s.keys = append(s.keys, [2]string{"m", "mark or unmark this PR"})
+		}
+	}
 	if hidden == "" {
 		s.focus = m.webListFocus()
 		if m.prBatch != nil {
@@ -834,20 +853,35 @@ func (m model) webOpenRow(w webKeyMsg) bool {
 	return w.activate == m.selectedSession() && m.webSearchActive()
 }
 
-func (m model) webListMatches(w webKeyMsg) bool {
-	switch w.after {
+// webBeforePrefix rewinds a private model copy for the focus comparison.
+// The real model still needs its prefix when Update receives the key.
+func (m *model) webBeforePrefix(after string) bool {
+	switch after {
 	case "":
 	case "ctrl+x":
-		if !m.chordX {
+		if m.decs != nil && m.decs.chord {
+			// Compare the pre-prefix frame without consuming the real chord.
+			copyDecs := *m.decs
+			copyDecs.chord = false
+			m.decs = &copyDecs
+		} else if m.chordX {
+			m.chordX = false
+		} else {
 			return false
 		}
-		m.chordX = false
 	case "ctrl+t":
 		if !m.chordT {
 			return false
 		}
 		m.chordT = false
 	default:
+		return false
+	}
+	return true
+}
+
+func (m model) webListMatches(w webKeyMsg) bool {
+	if !m.webBeforePrefix(w.after) {
 		return false
 	}
 	now := m.webListFocus()
@@ -1303,6 +1337,7 @@ func webPins(lines []string, query string, cols int) []webPin {
 }
 
 type webRow struct {
+	Aside  string     `json:"aside,omitempty"`
 	ID     string     `json:"id,omitempty"`
 	Header string     `json:"header,omitempty"`
 	Fold   string     `json:"fold,omitempty"`
@@ -1329,7 +1364,7 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 	p.Top = ansiLines(snap.top)
 
 	for _, r := range snap.rows {
-		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Stick: r.stick, Sel: r.sel}
+		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Stick: r.stick, Sel: r.sel, Aside: r.aside}
 		for _, line := range r.lines {
 			row.Lines = append(row.Lines, ansiHTML(line))
 		}
@@ -1409,7 +1444,13 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 	p.PromptPg = snap.promptPg
 	p.Modal = ansiLines(snap.modal)
 	for _, k := range snap.keys {
-		p.Keys = append(p.Keys, webKeyH{Key: k[0], What: k[1], Press: webPresses(k[0])})
+		labels := actionChoices[k[0]]
+		if labels == nil {
+			labels = []string{k[0]}
+		}
+		for _, label := range labels {
+			p.Keys = append(p.Keys, webKeyH{Key: label, What: k[1], Press: webPresses(label)})
+		}
 	}
 	return p
 }
@@ -1451,56 +1492,19 @@ func ansiLines(ls []string) []string {
 	return out
 }
 
-// webPresses is the key presses a help entry's key stands for, when it is
-// one clear sequence a click can send: "^X P" is ctrl+x then p, "^T V W"
-// ctrl+t, v, w, "^F" ctrl+f, "enter", "esc", "tab". Alternatives ("↑↓ ^P/N",
-// "pgup/dn") and keys that take text ("!cmd") get none.
-func webPresses(k string) []string {
-	switch k {
-	case keyEnter, keyEsc, keyTab:
-		return []string{k}
-	case keyBackTab:
-		return []string{"shift+tab"}
-	case "?":
-		return []string{"?"}
+// Validate the entire action before offering even its first key.
+func webPresses(label string) []string {
+	keys := actionKeys[label]
+	if len(keys) > 1 && keys[0] == "ctrl+o" {
+		return actionKeys["^O"]
 	}
-	if strings.HasPrefix(k, popPRs) { // ^O only: the rest would act on a PR not chosen yet (palettePRs)
-		return []string{"ctrl+o"}
-	}
-	f := strings.Fields(k)
-	if len(f) == 0 || strings.ContainsAny(k, "/↑↓←→") {
-		return nil
-	}
-	var out []string
-	for i, w := range f {
-		switch {
-		case len(w) == 2 && w[0] == '^':
-			out = append(out, "ctrl+"+strings.ToLower(w[1:]))
-		case i > 0 && len(w) == 1 && out != nil:
-			out = append(out, strings.ToLower(w))
-		default:
+	for _, name := range keys {
+		if _, err := parseWebKey(name); err != nil {
 			return nil
 		}
 	}
-	return out
+	return keys
 }
-
-// webKeyNames maps bubbletea's names for keys ("ctrl+x", "enter",
-// "shift+tab", "pgup") to their types.
-var webKeyNames = func() map[string]tea.KeyType {
-	out := map[string]tea.KeyType{}
-	for t := tea.KeyType(-200); t <= 127; t++ {
-		if t == tea.KeyRunes {
-			continue
-		}
-		if n := (tea.Key{Type: t}).String(); n != "" {
-			if _, dup := out[n]; !dup {
-				out[n] = t
-			}
-		}
-	}
-	return out
-}()
 
 // webRefusedKeys can't come from the page: ctrl+c quits the ccs serving it.
 // ctrl+z is allowed: bubbletea holds the terminal raw, so ctrl+z is only ever
@@ -1514,27 +1518,10 @@ func parseWebKey(s string) (tea.KeyMsg, error) {
 	if webRefusedKeys[s] {
 		return tea.KeyMsg{}, fmt.Errorf("%s isn't sent from the web page: it would stop ccs", s)
 	}
-	alt := false
-	rest := s
-	if r, ok := strings.CutPrefix(s, "alt+"); ok && r != "" {
-		alt, rest = true, r
-	}
-	if webRefusedKeys[rest] {
+	if rest, ok := strings.CutPrefix(s, "alt+"); ok && webRefusedKeys[rest] {
 		return tea.KeyMsg{}, fmt.Errorf("%s isn't sent from the web page: it would stop ccs", s)
 	}
-	if rest == " " || rest == "space" {
-		return tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}, Alt: alt}, nil
-	}
-	if t, ok := webKeyNames[rest]; ok {
-		return tea.KeyMsg{Type: t, Alt: alt}, nil
-	}
-	if utf8.RuneCountInString(rest) == 1 {
-		r, _ := utf8.DecodeRuneInString(rest)
-		if r >= 0x20 && r != 0x7f {
-			return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: alt}, nil
-		}
-	}
-	return tea.KeyMsg{}, fmt.Errorf("unknown key %q", s)
+	return parseKeyName(s)
 }
 
 func webBody(r *http.Request, v any) error {

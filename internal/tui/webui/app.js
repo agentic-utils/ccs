@@ -177,8 +177,8 @@
   function cellAt(el, e) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
     const lh = parseFloat(cs.lineHeight) || 17.5;
-    const x = e.clientX - r.left - parseFloat(cs.paddingLeft) + el.scrollLeft;
-    const y = e.clientY - r.top - parseFloat(cs.paddingTop) + el.scrollTop;
+    const x = e.clientX - r.left - (el.clientLeft || 0) - parseFloat(cs.paddingLeft) + el.scrollLeft;
+    const y = e.clientY - r.top - (el.clientTop || 0) - parseFloat(cs.paddingTop) + el.scrollTop;
     return { line: Math.floor(y / lh), col: Math.floor(x / cellW()) };
   }
   let tabs = [];
@@ -280,7 +280,7 @@
   const reader = crypto.randomUUID().slice(0, 16);
   let scrollNo = 0, paneQueue = Promise.resolve();
   function paneEvent(data, failed) {
-    const path = "/pane?" + sizes();
+    const path = "/pane?" + (data.part === "popup" ? popupSize : sizes());
     paneQueue = paneQueue.then(() => post(path, data)).catch(e => {
       failed?.();
       showErr(e);
@@ -499,6 +499,7 @@
     sel = s.sel;
     // A popup on top.
     if (popup) {
+      popupToken = s.popupToken || "";
       lines(modal, s.modal); modal.hidden = false;
     } else modal.hidden = true;
     // The box is back for the same session it had the keys in: give them
@@ -533,6 +534,7 @@
     if (recovering) return;
     if (es) es.close();
     sent = sizes();
+    const frameSize = sent;
     es = new EventSource(base + "/events?b=" + encodeURIComponent(build) + "&" + sent);
     es.onopen = () => { conn.textContent = "live"; conn.className = ""; };
     es.onmessage = (e) => {
@@ -541,6 +543,7 @@
       if (s.stopped) { es.close(); es = null; conn.textContent = s.stopped; conn.className = "down"; return; }
       if (s.error) { conn.textContent = s.error; conn.className = "down"; return; }
       conn.textContent = "live"; conn.className = "";
+      popupSize = frameSize;
       render(s);
     };
     es.onerror = () => { conn.textContent = "reconnecting… (ccs restarting or stopped)"; conn.className = "down"; };
@@ -984,7 +987,40 @@
     const tab = tabs.find(t => line === 0 && col >= t.Start && col < t.End);
     if (tab) post("/select", {id: tab.From, tab: tab.To}).catch(showErr);
   }
-  modal.addEventListener("click", pickTab);
+  // Capture the frame at press time. A refresh between down and up must
+  // never retarget a click, including one outside a newly opened popup.
+  let popupSize = "", popupToken = "", pressedPopup = "";
+  document.addEventListener("pointerdown", e => {
+    pressedPopup = modal.hidden ? "" : popupToken;
+    if (!modal.hidden && !modal.contains(e.target)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+  document.addEventListener("click", e => {
+    const seen = pressedPopup;
+    pressedPopup = "";
+    if (modal.hidden && !seen) return;
+    if (!popupToken && !seen && modal.contains(e.target)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (modal.hidden || !seen || seen !== popupToken || getSelection().toString()) return;
+    const cell = modal.contains(e.target) ? cellAt(modal, e) : {line:-1, col:-1};
+    paneEvent({do:"click", part:"popup", focus:seen, ...cell});
+  }, true);
+  document.addEventListener("wheel", e => {
+    if (modal.hidden || !popupToken || !e.deltaY || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    paneEvent({do:"scroll", part:"popup", focus:popupToken, n:Math.sign(e.deltaY)});
+  }, {capture:true, passive:false});
+
+  function viewing() {
+    const active = !document.hidden && document.hasFocus();
+    post("/pane" + (active ? "?" + sizes() : ""), {do:"resize", part:"viewing", focus:reader}).catch(showErr);
+  }
+  for (const event of ["focus", "blur", "pageshow", "pagehide"]) window.addEventListener(event, viewing);
+  document.addEventListener("visibilitychange", viewing);
+  setInterval(() => { if (!document.hidden && document.hasFocus()) viewing(); }, 1500);
   top.addEventListener("click", (e) => {
     if (modal.hidden && tabs.length) return pickTab(e);
     if (!modal.hidden || e.target.closest("a") || getSelection().toString()) return;

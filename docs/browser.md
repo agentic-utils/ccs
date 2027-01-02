@@ -29,3 +29,9 @@ The listener runs inside ccs on 127.0.0.1. Keep its secret link private. Request
 ## Use it from your phone
 
 [Set up the phone page](remote.md) to read sessions and PRs away from your Mac. It runs separately from the terminal and starts read-only. Keep the local browser link private.
+
+Use the wheel in help, the changelog, the away summary, usage, session tabs,
+decisions, the bin and the merge plan. Click a usage period, a decision or
+an away row. In Documents, click a title to open it. Click outside help,
+the changelog, the away summary, usage or decisions to dismiss it.
+Short notes time out while this page has focus.

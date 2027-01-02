@@ -60,6 +60,7 @@ function page() {
     }},
     getComputedStyle: () => ({lineHeight:"17px", paddingTop:0}),
     EventSource: class { constructor(url) { connections.push(new URLSearchParams(url.split("?")[1]).get("blines")); stream = this; } close() {} },
+    setInterval: () => {},
     setTimeout: f => { timers.add(f); return f; },
     clearTimeout: f => timers.delete(f),
     fetch: (path, req) => new Promise((resolve, reject) => {

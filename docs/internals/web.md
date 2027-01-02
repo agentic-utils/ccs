@@ -105,3 +105,15 @@ the next process can rebind the same loopback address. After about five
 seconds of failed polls the page warns that updates have stopped and keeps
 the last rendering visible. Successful polls clear the warning. Table
 alignment uses HTML align attributes because the CSP blocks inline styles.
+
+### Popup mouse input and short notes
+
+The top entry in `popupStack` decides whether the browser forwards mouse input.
+For mouse-enabled popups, `webModal` binds the rendered rows, frame generation,
+dimensions and hidden targets (including document IDs) to a token. The page
+captures it on pointer down and uses the event stream's dimensions. After
+rechecking the token, `popupEvent` translates cells to terminal coordinates
+and uses the normal mouse handler. Full-screen tabs start at row zero.
+
+Each focused visible page renews a three-second lease for the brief note clock.
+Blur drops its lease. This leaves terminal focus, idle and notification rules alone.

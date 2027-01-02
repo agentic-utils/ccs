@@ -254,6 +254,19 @@ func Load() ([]Decision, error) {
 		out = append(out, list...)
 		first = cmp.Or(first, err)
 	}
+	// A failed cross-month save can leave only the earlier month updated.
+	// Never infer absence from a partial read.
+	if first == nil {
+		ids := make(map[string]bool, len(out))
+		for _, d := range out {
+			ids[d.ID] = true
+		}
+		for i, d := range out {
+			if d.ChangedBy != "" && !ids[d.ChangedBy] {
+				out[i].ChangedBy = ""
+			}
+		}
+	}
 	slices.SortStableFunc(out, func(a, b Decision) int {
 		return cmp.Or(b.At.Compare(a.At), strings.Compare(a.SessionID, b.SessionID)) // else as the file has them
 	})

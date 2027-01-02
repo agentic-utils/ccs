@@ -178,8 +178,8 @@
   function cellAt(el, e) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
     const lh = parseFloat(cs.lineHeight) || 17.5;
-    const x = e.clientX - r.left - parseFloat(cs.paddingLeft) + el.scrollLeft;
-    const y = e.clientY - r.top - parseFloat(cs.paddingTop) + el.scrollTop;
+    const x = e.clientX - r.left - (el.clientLeft || 0) - parseFloat(cs.paddingLeft) + el.scrollLeft;
+    const y = e.clientY - r.top - (el.clientTop || 0) - parseFloat(cs.paddingTop) + el.scrollTop;
     return { line: Math.floor(y / lh), col: Math.floor(x / cellW()) };
   }
   let tabs = [];
@@ -188,7 +188,7 @@
   // Trackpads emit many fractional rows per frame. Keep the remainder
   // for this target only, and allow at most 20 posts/s even on loopback.
   let wheelTarget, wheelSend, wheelPixels = 0, wheelBusy = false;
-  function wheelRows(e, target, send) {
+  function wheelRows(e, target, send, linesPerStep = 1) {
     e.preventDefault();
     const line = parseFloat(getComputedStyle(body).lineHeight) || 17.5;
     if (target !== wheelTarget) {
@@ -197,7 +197,7 @@
     }
     wheelSend = send;
     const unit = e.deltaMode === 1 ? line : e.deltaMode === 2 ? body.clientHeight : 1;
-    wheelPixels = Math.max(-100 * line, Math.min(100 * line, wheelPixels + e.deltaY * unit));
+    wheelPixels = Math.max(-100 * line, Math.min(100 * line, wheelPixels + e.deltaY * unit / linesPerStep));
     if (wheelBusy) return;
     wheelBusy = true;
     async function flush() {
@@ -339,7 +339,7 @@
   const reader = crypto.randomUUID().slice(0, 16);
   let scrollNo = 0, paneQueue = Promise.resolve();
   function paneEvent(data, failed) {
-    const path = "/pane?" + sizes();
+    const path = "/pane?" + (data.part === "popup" ? popupSize : sizes());
     paneQueue = paneQueue.then(() => post(path, data)).catch(e => {
       failed?.();
       showErr(e);
@@ -365,21 +365,27 @@
       const rows = (p.same ? partLines.get(p.name) : p.lines || []).slice();
       // The cursor is decoration. Replacing the text under a native
       // selection as the cursor moves discards the selection.
-      const cursor = p.cur >= 0 && p.cur < rows.length;
+      const cursor = p.cur >= 0 && p.cur < (p.total || rows.length);
       if (cursor) el.style.setProperty("--cursor-top", (lh * p.cur) + "px");
       if (p.box) rows.splice(p.under + 1, 0, ...p.box);
       el.style.height = (lh * p.rows) + "px";
       el.className = p.name ? (cursor ? "scrollPart hasCursor" : "scrollPart") : "";
       // scrollDiff allows even the final row at the top. Leave room
       // below it without adding selectable text or shifting line numbers.
-      const tail = p.name === "diff" ? Math.max(0, p.rows - 1) : 0;
+      const tail = p.total ? p.total - (p.from || 0) - rows.length :
+        p.name === "diff" ? Math.max(0, p.rows - 1) : 0;
       el.style.setProperty("--diff-tail", (lh * tail) + "px");
-      lines(el, rows.map(l => l || " "));
+      const visible = rows.map(l => l || " ");
+      // A block spacer preserves native scrolling without placeholder text.
+      if (p.from && visible.length) visible[0] = '<span class="logSpacer" style="height:' +
+        (lh * p.from) + 'px"></span>' + visible[0];
+      lines(el, visible);
       // Ignore earlier snapshots only while this reader is scrolling
       // the same section. A new focus or another reader's newer scroll
       // takes precedence. Element.part is a native DOMTokenList.
       const waiting = el.pendingScroll;
-      if (!waiting || waiting.part !== p.name || waiting.focus !== screen.focus ||
+      const scrollFocus = p.name === "actions" ? screen.focus.split(":pane:")[0] : screen.focus;
+      if (!waiting || waiting.part !== p.name || waiting.focus !== scrollFocus ||
           (screen.by === reader ? screen.n >= waiting.n :
             screen.by !== waiting.by || screen.n !== waiting.previous)) {
         el.pendingScroll = null;
@@ -391,7 +397,7 @@
         if (sections.hidden || !p.name || at === el.lastAt) return;
         el.lastAt = at;
         const n = ++scrollNo;
-        el.pendingScroll = {part:p.name, focus:screen.focus, by:screen.by, previous:screen.n, n};
+        el.pendingScroll = {part:p.name, focus:scrollFocus, by:screen.by, previous:screen.n, n};
         paneEvent({do:"scroll", focus:screen.focus, part:p.name, at, by:reader, n}, () => {
           if (el.pendingScroll?.n === n) el.pendingScroll = null;
         });
@@ -579,8 +585,9 @@
     sel = s.sel;
     // A popup on top.
     if (popup) {
+      popupToken = s.popupToken || "";
       lines(modal, s.modal); modal.hidden = false;
-    } else modal.hidden = true;
+    } else { modal.hidden = true; popupToken = ""; }
     // The box is back for the same session it had the keys in: give them
     // back, as ccs gives its own box the keys after a question is answered.
     if (s.box && boxBack && !popup && !openingTabs) { boxBack = false; box.focus(); }
@@ -627,6 +634,7 @@
     if (recovering) return;
     if (es) es.close();
     sent = sizes();
+    const frameSize = sent;
     es = new EventSource(base + "/events?b=" + encodeURIComponent(build) + "&" + sent);
     es.onopen = () => { conn.textContent = "live"; conn.className = ""; };
     es.onmessage = (e) => {
@@ -635,6 +643,7 @@
       if (s.stopped) { es.close(); es = null; conn.textContent = s.stopped; conn.className = "down"; return; }
       if (s.error) { conn.textContent = s.error; conn.className = "down"; return; }
       conn.textContent = "live"; conn.className = "";
+      popupSize = frameSize;
       render(s);
     };
     es.onerror = () => { conn.textContent = "reconnecting… (ccs restarting or stopped)"; conn.className = "down"; };
@@ -1137,7 +1146,47 @@
     const tab = tabs.find(t => line === 0 && col >= t.Start && col < t.End);
     if (tab) post("/select", {id: tab.From, tab: tab.To}).catch(showErr);
   }
-  modal.addEventListener("click", pickTab);
+  // Capture the frame at press time. A refresh between down and up must
+  // never retarget a click, including one outside a newly opened popup.
+  // The Keys panel sits above the modal and has its own actions and scroll.
+  const inKeys = e => e.target === $("keysbtn") || keys.contains(e.target);
+  let popupSize = "", popupToken = "", pressedPopup = "";
+  document.addEventListener("pointerdown", e => {
+    pressedPopup = "";
+    if (inKeys(e)) return;
+    pressedPopup = modal.hidden ? "" : popupToken;
+    if (!modal.hidden && !modal.contains(e.target)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+  document.addEventListener("click", e => {
+    const seen = pressedPopup;
+    pressedPopup = "";
+    if (!seen && (modal.hidden || inKeys(e))) return;
+    if (!popupToken && !seen && modal.contains(e.target)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (modal.hidden || !seen || seen !== popupToken || getSelection().toString()) return;
+    const cell = modal.contains(e.target) ? cellAt(modal, e) : {line:-1, col:-1};
+    paneEvent({do:"click", part:"popup", focus:seen, ...cell});
+  }, true);
+  document.addEventListener("wheel", e => {
+    if (modal.hidden || !popupToken || inKeys(e) || !e.deltaY || e.ctrlKey || e.shiftKey) return;
+    const seen = popupToken;
+    wheelRows(e, "popup:" + seen, steps => {
+      if (modal.hidden || seen !== popupToken || recovering) return;
+      return paneEvent({do:"scroll", part:"popup", focus:seen, n:Math.max(-8, Math.min(8, steps))});
+    }, 3); // three lines of trackpad travel per terminal wheel notch
+  }, {capture:true, passive:false});
+
+  function viewing() {
+    const active = !document.hidden && document.hasFocus();
+    post("/pane" + (active ? "?" + sizes() : ""), {do:"resize", part:"viewing", focus:reader}).catch(showErr);
+  }
+  for (const event of ["focus", "blur", "pageshow", "pagehide"]) window.addEventListener(event, viewing);
+  document.addEventListener("visibilitychange", viewing);
+  setInterval(() => { if (!document.hidden && document.hasFocus()) viewing(); }, 1500);
   top.addEventListener("click", (e) => {
     if (modal.hidden && tabs.length) return pickTab(e);
     if (!modal.hidden || e.target.closest("a") || getSelection().toString()) return;

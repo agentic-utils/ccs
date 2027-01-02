@@ -545,9 +545,12 @@ type webSnap struct {
 	boxName  string // label for a delayed edit or send reply
 	boxText  string // what the TUI's message box holds (an image's [Image #N] lands here)
 	live     bool
-	modal    []string // the popup on top
-	keys     [][2]string
-	screen   *webScreen // the PR screen's right pane and foot while it's open (webscreen.go); conv is nil then
+
+	popupToken string
+
+	modal  []string // the popup on top
+	keys   [][2]string
+	screen *webScreen // the PR screen's right pane and foot while it's open (webscreen.go); conv is nil then
 
 	hit       int // zero-based index in the shared search results
 	boxReturn uint64
@@ -617,7 +620,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		sc := m.prScr
 		m.swapPlace(webSize{width: req.topCols, list: req.listCols, pane: req.paneCols, rows: req.rows})
 		m.webScreenSnap(s)
-		s.modal = m.webModal()
+		s.modal, s.popupToken = m.webModal()
 		sc.prPlace, sc.web = sc.web, sc.prPlace
 		// The page has now laid out its rows and restored the two cursors.
 		s.screen.focus = m.webFocus() + m.reviewSuffix(req.paneCols, req.rows)
@@ -664,8 +667,15 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		}
 		s.rows = append(s.rows, row)
 	}
-	s.modal = m.webModal()
+	if m.popupOpen() && req.topCols > 0 && req.rows > 0 {
+		page := m
+		page.width, page.height = max(req.topCols, 40), max(req.rows, 12)
+		s.modal, s.popupToken = page.webModal()
+	} else {
+		s.modal, s.popupToken = m.webModal()
+	}
 	if hidden != "" {
+		s.popupToken = ""
 		s.modal = []string{"The " + hidden + " screen is open in the terminal, and this page doesn't have it yet.", "Esc returns to sessions. ^G toggles PRs and ^Y toggles needs-you."}
 	}
 	if req.rows > 0 {
@@ -955,16 +965,6 @@ func (m model) webQuestion() string {
 	return fmt.Sprintf("%s:%x", focus, h.Sum(nil)[:16])
 }
 
-// webModal is the popup on top, nil for none.
-func (m model) webModal() (out []string) {
-	for _, p := range m.overPopups() {
-		if p.open {
-			out = strings.Split(p.draw(m), "\n")
-		}
-	}
-	return out
-}
-
 // webBottom is chatView for the page: the page draws its own message box (a
 // textarea, which takes a pasted image and several lines), so the TUI's
 // bordered box is left out and the page shows one box. What sits above it
@@ -994,6 +994,9 @@ func (m *model) webHidden() string {
 func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	hidden := m.webHidden()
 	switch msg := msg.(type) {
+	case webPopupEvent:
+		n, cmd := m.asPage(msg.size, func(page model) (tea.Model, tea.Cmd) { return page.popupEvent(msg) })
+		return n, cmd, true
 	case webKeyMsg:
 		if msg.activate != "" && !m.webOpenRow(msg) {
 			return m, nil, true
@@ -1331,9 +1334,10 @@ type webPage struct {
 	Modal    []string  `json:"modal"`
 	Keys     []webKeyH `json:"keys"`
 
-	HeldMouse bool `json:"heldMouse,omitempty"`
-	RunOutput bool `json:"runOutput,omitempty"`
-	Exclusive bool `json:"exclusive,omitempty"`
+	PopupToken string `json:"popupToken,omitempty"`
+	HeldMouse  bool   `json:"heldMouse,omitempty"`
+	RunOutput  bool   `json:"runOutput,omitempty"`
+	Exclusive  bool   `json:"exclusive,omitempty"`
 
 	Screen *webScreenJ `json:"screen,omitempty"` // the PR screen, while it's open: the page draws it in the conversation's place
 
@@ -1468,6 +1472,7 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 	}
 	p.Bottom = ansiLines(snap.bottom)
 	p.PromptPg = snap.promptPg
+	p.PopupToken = snap.popupToken
 	p.HeldMouse, p.RunOutput, p.Exclusive = snap.heldMouse, snap.runOutput, snap.exclusive
 	p.Modal = ansiLines(snap.modal)
 	for _, k := range snap.keys {

@@ -87,6 +87,9 @@ func (m *model) resetMessageWalk() {
 // syncChatDraft gives the message box the selected session's draft, keeping
 // the one it held with its own session.
 func (m *model) syncChatDraft() {
+	if m.chatInput.Value() == "" {
+		delete(m.returnedInBox, m.chatFor)
+	}
 	m.resetMessageWalk()
 	id := ""
 	if len(m.filtered) > 0 {

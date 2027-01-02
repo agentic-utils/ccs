@@ -108,7 +108,7 @@ type webScrolled struct {
 // for the PR screen and popups which page at the browser dimensions.
 func (m model) asPage(size webSize, do func(model) (tea.Model, tea.Cmd)) (model, tea.Cmd) {
 	sc := m.prScr
-	if sc == nil && (m.prBatch != nil || m.linksOpen || m.decs != nil) && size.width > 0 && size.rows > 0 {
+	if sc == nil && (m.popupOpen() || m.linksOpen) && size.width > 0 && size.rows > 0 {
 		w, h := m.width, m.height
 		m.width, m.height = max(size.width, 40), max(size.rows, 12)
 		res, cmd := do(m)
@@ -250,6 +250,9 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		if m.paletteOpen {
 			return webPaletteEdit(msg, current)
 		}
+		if m.actionsVisible() && (msg.key.String() == "enter" || msg.key.String() == "o") {
+			return false
+		}
 		if !sameWebReader(msg.focus, current) || msg.key.String() == "c" || msg.key.String() == "R" || msg.key.String() == "i" {
 			return msg.after == "" && m.webContinues(msg, current)
 		}
@@ -358,6 +361,9 @@ func (m model) webFocus() string {
 		}
 	}
 	fmt.Fprintf(h, "%q %t %t %s %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prView(), m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
+	if a := sc.actions; m.actionsVisible() && a != nil {
+		fmt.Fprintf(h, " actions %p %d %d", a, a.id, a.layout)
+	}
 	fmt.Fprintf(h, " editor %p %d", sc, sc.editRev)
 	if jobs := sc.jobs; jobs != nil {
 		fmt.Fprintf(h, " jobs %p %d", jobs, jobs.at)
@@ -409,7 +415,9 @@ func (m model) webFocus() string {
 	if m.webPRReader() && !m.needsSession() {
 		// Cursor and rows here belong to the browser, independently of
 		// where the terminal is reading. A wrapped line has one target.
-		if c := sc.web.diffCache; m.showingDiff() && sc.pane && c != nil {
+		if m.actionsVisible() {
+			fmt.Fprintf(h, " action row %d", sc.web.actionCur)
+		} else if c := sc.web.diffCache; m.showingDiff() && sc.pane && c != nil {
 			fmt.Fprintf(h, " code %#v", c.targets[sc.web.diffCur])
 		} else if c := sc.web.cache; !m.showingDiff() && c != nil {
 			fmt.Fprintf(h, " activity %q %d %t", c.key, sc.web.size.rows, m.showingDescription())
@@ -538,6 +546,10 @@ func (m *model) webScroll(msg webScrollMsg) {
 	m.usedAt = time.Now()
 	m.webScrolled = webScrolled{msg.by, msg.n}
 	switch at := max(msg.at, 0); {
+	case msg.part == partActions && m.actionsVisible():
+		p := sc.actionPart(m.prBodyRows())
+		sc.actionAt = min(at, max(0, len(p.lines)-p.rows))
+		sc.actionCur = min(max(sc.actionCur, sc.actionAt), sc.actionAt+p.rows-1)
 	case msg.part == partDiff && m.showingDiff():
 		m.scrollDiff(at - sc.diffScroll)
 	case msg.part == partDesc && m.showingDescription():
@@ -563,6 +575,8 @@ func (m *model) webSelectRow(key string) {
 
 // webPart is a section as the page reads it.
 type webPart struct {
+	From  int      `json:"from,omitempty"`
+	Total int      `json:"total,omitempty"`
 	Name  string   `json:"name,omitempty"`
 	Lines []string `json:"lines,omitempty"`
 	Same  bool     `json:"same,omitempty"` // Lines are what this page has already: kept, not sent again
@@ -592,6 +606,11 @@ func (sc *webScreen) page(sent webPartsSent) *webScreenJ {
 	out := &webScreenJ{Session: sc.session, Needs: sc.needs, Focus: sc.focus, Foot: ansiLines(sc.foot), By: sc.scrolled.by, N: sc.scrolled.n}
 	for _, p := range sc.parts {
 		w := webPart{Name: p.name, At: p.at, Rows: p.rows, Cur: p.cur, Under: p.under, Box: ansiLines(p.box)}
+		if p.name == partActions && len(p.lines) > p.rows+256 {
+			w.Total = len(p.lines)
+			w.From = max(0, (p.at/64)*64-128)
+			p.lines = p.lines[w.From:min(w.Total, w.From+p.rows+384)]
+		}
 		if was, ok := sent[p.name]; ok && p.name != "" && slices.Equal(was, p.lines) {
 			w.Same = true
 		} else {
@@ -631,7 +650,11 @@ func (s *webServer) postPane(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	size := webSizeOf(r.URL.Query())
-	if b.Do == "resize" {
+	if b.Part == "viewing" && len(b.Focus) == 16 {
+		send(webViewing{b.Focus, size.width, time.Time{}})
+	} else if b.Part == "popup" {
+		send(webPopupEvent{size, b.Focus, b.Line, b.Col, b.N})
+	} else if b.Do == "resize" {
 		send(webResizeMsg{size.width, min(max(b.Col, 0), webMaxListCols), b.Focus})
 	} else if b.Do == "scroll" {
 		send(webScrollMsg{focus: b.Focus, size: size, part: b.Part, at: b.At, by: strings.Clone(b.By), n: b.N})

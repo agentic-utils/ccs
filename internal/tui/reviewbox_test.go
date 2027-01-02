@@ -61,7 +61,7 @@ func TestLineCommentBoxIsUnderItsLine(t *testing.T) {
 		m := listModel(t)
 		m.height = h
 		m = openBoardKey(t, m)
-		m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		m, cmd := key(m, runes("n"))
 		m = runAll(t, m, cmd)
 		m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 		m = runAll(t, m, cmd)

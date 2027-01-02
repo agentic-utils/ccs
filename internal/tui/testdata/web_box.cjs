@@ -35,6 +35,7 @@ function page() {
     getBoundingClientRect() { return {left:0, top:0, width:160, height:40}; }
     querySelector() { return null; }
     querySelectorAll() { return []; }
+    contains(el) { return el === this || this.children.includes(el); }
     children = [];
     append(...items) { this.children.push(...items); }
     appendChild(el) { this.children.push(el); return el; }
@@ -61,6 +62,7 @@ function page() {
     }},
     getComputedStyle: () => ({lineHeight:"17px", paddingTop:0}),
     EventSource: class { constructor(url) { connections.push(new URLSearchParams(url.split("?")[1]).get("blines")); stream = this; } close() {} },
+    setInterval: () => {},
     setTimeout: f => { timers.add(f); return f; },
     clearTimeout: f => timers.delete(f),
     fetch: (path, req) => new Promise((resolve, reject) => {
@@ -942,4 +944,51 @@ test("held wheel batches by distance, waits for replies and drops stale movement
   await settle();
   assert.equal(p.requests[2].body.mouse.rows, 2);
   assert.equal(p.requests[2].body.focus, "second");
+});
+
+test("popup wheel batches distance, waits for replies and drops stale motion", async () => {
+  const p = page();
+  const show = popupToken => p.show("A", "", false, {modal:["help"], popupToken});
+  show("one");
+  const wheel = (deltaY, deltaMode = 0) => p.document.fire("wheel", {deltaY, deltaMode});
+  const keys = p.document.getElementById("keys");
+  const untouched = {target:keys, preventDefault() { assert.fail("popup stole Keys input"); }};
+  p.document.fire("pointerdown", untouched);
+  p.document.fire("click", untouched);
+  p.document.fire("wheel", {...untouched, deltaY:120});
+  wheel(10);
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 0);
+  for (let i = 0; i < 100; i++) wheel(1);
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.requests[0].body.n, 2);
+  wheel(-6, 1);
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 1);
+  p.requests[0].resolve({ok:true,status:204});
+  await settle();
+  p.tick();
+  await settle();
+  assert.equal(p.requests[1].body.n, -1);
+  wheel(200);
+  p.show("A", "", false, {box:false, heldMouse:true, focus:"question"});
+  p.document.getElementById("bottom").fire("wheel", {deltaY:2, deltaMode:1, clientX:10, clientY:10});
+  p.requests[1].resolve({ok:true,status:204});
+  await settle();
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 3);
+  assert.equal(p.requests[2].body.mouse.rows, 2);
+  p.requests[2].resolve({ok:true,status:204});
+  await settle();
+  show("two");
+  wheel(200);
+  show("three");
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 3);
 });

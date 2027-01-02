@@ -172,6 +172,7 @@ type model struct {
 	launchCwd       string        // where it starts: the selected session's folder
 	errorMsg        string        // Show deletion/prune errors
 	brief           briefClock
+	webViews        map[string]webView
 	noteMsg         string        // errorMsg set by note(): information, not an error, so not red
 	preview         *previewCache // memoised preview lines for the selected conversation
 	sentLabels      map[string]string
@@ -239,6 +240,7 @@ type model struct {
 	reorgScroll     int            // the popup's first line in view
 	reorgBusy       string         // what ^T M is doing: "planning", "reorganising", or ""
 
+	returnedInBox  map[string]bool
 	returnedDrafts map[string][]string // refused while a newer draft was in the box
 
 	// transcript.Message box for the selected live session (see chat*).
@@ -2166,11 +2168,29 @@ func (m model) Init() tea.Cmd {
 // it holds the selected session's draft, focus only stays in it while the
 // selected session is live, and the fast refresh runs only while a live
 // session is selected.
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m model) Update(msg tea.Msg) (nextModel tea.Model, nextCmd tea.Cmd) {
+	if m.prScr != nil && m.prTab == partActions {
+		if owner := m.actionOwner(); owner != nil {
+			defer func() {
+				next, ok := nextModel.(model)
+				if !ok || next.actionOwner() == owner {
+					return
+				}
+				if owner.cancel != nil {
+					owner.cancel()
+				}
+				owner.busy = false
+				owner.generation++
+				owner.suspended = true
+			}()
+		}
+	}
 	if m.refreshFilteredBoard(msg) {
 		return m, nil
 	}
 	switch w := msg.(type) {
+	case webViewing:
+		return m.noteViewing(w)
 	case webSnapReq: // the web UI asking what to draw: it changes nothing
 		w.reply <- m.webSnapshot(w)
 		return m, nil
@@ -2303,7 +2323,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		m.dismissBrief(m.timedBrief())
 	case briefExpired:
-		if v != m.brief.generation || m.blurred || m.brief.note.text == "" {
+		if v != m.brief.generation || m.briefPaused() || m.brief.note.text == "" {
 			return m, nil
 		}
 		if b := m.timedBrief(); b == m.brief.note {
@@ -2948,6 +2968,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prSettledMsg:
 		return m, m.applyPRSettled(msg)
 
+	case actionResult:
+		return m, m.applyActions(msg)
+	case actionTick:
+		if m.actionsVisible() && m.prScr.actions == msg.owner && msg.owner.generation == msg.generation {
+			return m, m.actionsFetch()
+		}
+		return m, nil
 	case prPageMsg:
 		return m, m.applyPRPage(msg)
 
@@ -3316,7 +3343,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m.restartIntoReady()
 		}
-		if m.prBatch != nil || m.prActionBlocker() != "" { // asked for by hand: it restarts once the merge popup is closed, or GitHub has answered
+		if m.updateBlocker() != "" { // Manual installs must also wait for unfinished work.
 			return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return msg })
 		}
 		m.restart = msg.path
@@ -4688,8 +4715,9 @@ func clampFrame(s string, w, h int) string {
 }
 
 type popup struct {
-	open bool
-	draw func(model) string // a method expression, so listing popups copies no model
+	mouse popupTargets
+	open  bool
+	draw  func(model) string // a method expression, so listing popups copies no model
 }
 
 // overPopups is every popup, bottom first: View draws them in this order,
@@ -4762,28 +4790,28 @@ func (m model) overPopups() []popup {
 // Use the same popup list for that check and for drawing it.
 func (m model) popupStack(offer bool) []popup {
 	return []popup{
-		{m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
-		{m.updatedOpen, model.updatedPopup},
-		{m.away.open, model.awayPopup}, // a restart brings it back (uiState.Away)
-		{m.usage.open, model.usagePopup},
-		{m.acctOpen, model.acctPopup},
-		{m.helpOpen, model.helpPopup},
-		{m.notesOpen, model.notesPopup},
-		{m.linksOpen && !m.sessionScreen(), model.linksPopup},
-		{m.autoFocusOpen, model.focusPopup},
-		{m.notifyOpen, model.notifyPopup},
-		{m.webMenuOpen, model.webMenuPopup},
-		{m.rcOpen, model.rcPopup},
-		{m.serveQROpen, model.serveQRPopup},
-		{m.setup != nil, model.serveSetupPopup},
-		{len(m.reopen) > 0, model.reopenPopup},
-		{m.reorgPlan != nil, model.reorgPopup},
-		{offer, model.orchestratorPopup},
-		{m.prefs != nil, model.preferencesPopup}, {m.paletteOpen, model.palettePopup},
-		{m.decs != nil, model.decPopup},
-		{m.binPop != nil, model.binPopupView},
-		{m.prBatch != nil, model.batchPopup},
-		{m.back != nil, model.backPopup},
+		{nil, m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
+		{nil, m.updatedOpen, model.updatedPopup},
+		{model.webAwayTargets, m.away.open, model.awayPopup}, // a restart brings it back (uiState.Away)
+		{model.webUsageTargets, m.usage.open, model.usagePopup},
+		{nil, m.acctOpen, model.acctPopup},
+		{model.webHelpTargets, m.helpOpen, model.helpPopup},
+		{model.webNotesTargets, m.notesOpen, model.notesPopup},
+		{model.webLinksTargets, m.linksOpen && !m.sessionScreen(), model.linksPopup},
+		{nil, m.autoFocusOpen, model.focusPopup},
+		{nil, m.notifyOpen, model.notifyPopup},
+		{nil, m.webMenuOpen, model.webMenuPopup},
+		{nil, m.rcOpen, model.rcPopup},
+		{nil, m.serveQROpen, model.serveQRPopup},
+		{nil, m.setup != nil, model.serveSetupPopup},
+		{nil, len(m.reopen) > 0, model.reopenPopup},
+		{nil, m.reorgPlan != nil, model.reorgPopup},
+		{nil, offer, model.orchestratorPopup},
+		{nil, m.prefs != nil, model.preferencesPopup}, {nil, m.paletteOpen, model.palettePopup},
+		{model.webDecisionsTargets, m.decs != nil, model.decPopup},
+		{model.webBinTargets, m.binPop != nil, model.binPopupView},
+		{model.webBatchTargets, m.prBatch != nil, model.batchPopup},
+		{nil, m.back != nil, model.backPopup},
 	}
 }
 
@@ -4904,7 +4932,7 @@ func (m model) shortcuts() [][2]string {
 	}
 	add(fork, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
-	add(sel, "^O "+keyEnter, "focus the selected PR conversation, description or diff")
+	add(sel, "^O "+keyEnter, "focus the selected PR conversation, description, diff or actions")
 	add(sel, "^O ^X M", "on a PR row there: merge, auto-merge, or asks in red to merge as admin")
 	add(sel, "^O space", "on a ready PR there: mark it to merge with others (or ^X space)")
 	add(sel, "^O ^X A", "in its PRs tab: mark every ready PR; ^X M merges the marked ones")
@@ -4963,7 +4991,7 @@ func (m model) shortcuts() [][2]string {
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
 	add(true, "^Y", "all that needs you in one list, to answer, reply to or merge")
-	add(true, "^G", "open PRs, human approvals, conversation, description (d) and diff")
+	add(true, "^G", "open PRs, human approvals, conversation, description, diff and actions")
 	add(true, keyTab, "needs you (question, asked, stuck, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
@@ -6123,11 +6151,11 @@ var keysMoved = []string{
 	"Esc only leaves the message box, never interrupting a busy session",
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 	"^Y lists what needs you (was ^T Y); in a text box, Alt+Y puts back what you cut (was ^Y)",
-	"^O shows session PRs, / filters, o opens the browser and f cycles through conversation, description and diff",
+	"^O shows session PRs, / filters, o opens the browser and f cycles through conversation, description, diff and actions",
 	"^T C opens settings; ^X Y copies the last reply",
 	"^T C now includes list, steps, pane, browser and phone settings. Space shows choices",
 	"in ^O, ←→ switch tabs outside PRs",
-	"on ^O PRs, Tab and Shift+Tab switch tabs, → enters the pane, ← returns and f switches conversation, description and diff",
+	"on ^O PRs, Tab and Shift+Tab switch tabs, → enters the pane, ← returns and f switches conversation, description, diff and actions",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees

@@ -1375,7 +1375,8 @@ func TestLinkedTodoPRState(t *testing.T) {
 				t.Fatalf("missing %s: %s", want, v)
 			}
 		}
-		web := strip2(strings.Join(m.webModal(), "\n"))
+		modal, _ := m.webModal()
+		web := strip2(strings.Join(modal, "\n"))
 		if !strings.Contains(web, "checks failing") || !strings.Contains(web, url) {
 			t.Fatal(web)
 		}

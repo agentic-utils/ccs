@@ -84,6 +84,8 @@ var Registry = []Info{
 	{"tui.all_prs", "^G: open the PR screen, every open PR of yours by readiness"},
 	{"tui.pr_page", "the PR screen: Tab to a PR's conversation (description and comments)"},
 	{"tui.pr_description", "the PR screen: open the description tab"},
+	{"tui.pr_reviewed", "toggle a local file review mark"},
+	{"tui.pr_remaining", "toggle remaining files in the diff"},
 	{"tui.pr_diff", "the PR screen: Tab (or n, ]) to a PR's diff, every file in one stream"},
 	{"tui.pr_next_thread", "the PR screen: } or {, the next or previous unresolved review thread"},
 	{"tui.pr_screen_refresh", "the PR screen: r, read from GitHub again"},

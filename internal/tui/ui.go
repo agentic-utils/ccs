@@ -2249,6 +2249,11 @@ func (m model) Update(msg tea.Msg) (nextModel tea.Model, nextCmd tea.Cmd) {
 			}
 			return m, nil
 		}
+		// A first frame can change the sidebar width. Mark the file at
+		// the cursor in the frame the reader saw, before any rewrap.
+		if m.fileReviewKey(w.key.String()) && w.size.width > 0 && w.size.rows > 0 {
+			w.size = m.prScr.web.size
+		}
 		if n, cmd, handled := m.updateWeb(w); handled {
 			if w.done != nil {
 				k := w.key.String()
@@ -2814,7 +2819,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ask {
 			m.agentsAt, m.agentsSoon = time.Now(), false
 		}
-		return m, tea.Batch(m.savedBoardCmd(), m.asideCmd(), m.documentTick(ask), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
+		return m, tea.Batch(m.savedBoardCmd(), m.asideCmd(), m.fileReviewsCmd(), m.documentTick(ask), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
 
 	case heldMsg:
 		m.applyHeld(msg)
@@ -2950,6 +2955,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyPRs(msg)
 		return m, m.prScreenFollow()
 
+	case fileReviewsMsg:
+		m.applyFileReviews(msg)
+		return m, nil
 	case asideMsg:
 		if maps.Equal(m.asides, msg.before) {
 			m.asides = msg.after

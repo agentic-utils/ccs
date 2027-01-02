@@ -243,6 +243,8 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		m.width = msg.size.width
 	}
 	current := m.webFocus()
+	k := msg.key.String()
+	reviewKey := m.fileReviewKey(k)
 	if msg.focus != current {
 		if m.hasWebForm() {
 			return m.formContinues(msg, current)
@@ -253,9 +255,12 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		if m.actionsVisible() && (msg.key.String() == "enter" || msg.key.String() == "o") {
 			return false
 		}
-		if !sameWebReader(msg.focus, current) || msg.key.String() == "c" || msg.key.String() == "R" || msg.key.String() == "i" {
+		if !sameWebReader(msg.focus, current) || k == "c" || k == "R" || k == "i" || reviewKey {
 			return msg.after == "" && m.webContinues(msg, current)
 		}
+	}
+	if reviewKey {
+		return m.webDiffMatches(msg.size)
 	}
 	if sc := m.prScr; sc != nil && sc.pane && !sc.webEditing() && m.webPRReader() && !m.needsSession() {
 		switch msg.key.String() {
@@ -417,8 +422,13 @@ func (m model) webFocus() string {
 		// where the terminal is reading. A wrapped line has one target.
 		if m.actionsVisible() {
 			fmt.Fprintf(h, " action row %d", sc.web.actionCur)
-		} else if c := sc.web.diffCache; m.showingDiff() && sc.pane && c != nil {
-			fmt.Fprintf(h, " code %#v", c.targets[sc.web.diffCur])
+		} else if c := sc.web.diffCache; m.showingDiff() && c != nil {
+			at := sc.web.diffScroll
+			if sc.pane {
+				at = sc.web.diffCur
+				fmt.Fprintf(h, " code %#v", c.targets[at])
+			}
+			fmt.Fprintf(h, " file %d", stopIndex(c.files, at))
 		} else if c := sc.web.cache; !m.showingDiff() && c != nil {
 			fmt.Fprintf(h, " activity %q %d %t", c.key, sc.web.size.rows, m.showingDescription())
 			if sc.pane && !m.showingDescription() {
@@ -662,4 +672,8 @@ func (s *webServer) postPane(w http.ResponseWriter, r *http.Request) {
 		send(webClickMsg{focus: b.Focus, size: size, i: b.I, part: b.Part, line: b.Line, col: b.Col})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m model) fileReviewKey(k string) bool {
+	return m.prScr != nil && m.showingDiff() && !m.prScr.webEditing() && m.webPRReader() && !m.needsSession() && (k == "v" || k == "V")
 }

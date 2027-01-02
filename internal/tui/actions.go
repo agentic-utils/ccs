@@ -71,6 +71,8 @@ var actionKeys = map[string][]string{
 	"M":         {"M"},
 	"o":         {"o"},
 	"f":         {"f"},
+	"v":         {"v"},
+	"V":         {"V"},
 	"d":         {"d"},
 	"t":         {"t"},
 	"n":         {"n"},

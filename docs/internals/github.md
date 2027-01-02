@@ -62,21 +62,21 @@ read_before: changing internal/github/, any call to GitHub, or how a PR's status
 - the round itself takes the watcher's records (`fromWatch`).
 - Every answer carries when it was read (`PRInfo.Read`: the lookup's time, or the watcher's read), and `applyPRs` never lets an older answer replace a newer (`PRInfo.Older`), whichever source each came from
 - `pr-known.json` keeps each answer at that time too.
-- Once a minute (`prNext`, after the previous round has drained) a round queues every PR not merged or closed of sessions live, active within `prScope` (7 days) or selected, `github.PRBatch` per request (`prQueue`), `prParallel` in flight (`prRound`), each applied as it lands
+- Once a minute (`prNext`, after the previous round has drained) a round queues every open or unknown PR and closed PRs due for rechecking of sessions live, active within `prScope` (7 days) or selected, `github.PRBatch` per request (`prQueue`), `prParallel` in flight (`prRound`), each applied as it lands
 - each round goes to the activity log as `pr lookups: <trigger> round: N PRs in B requests` (`logRound`, `roundTrigger`: startup, ^R, after a refusal or schedule, `prTrigger`; a one-request scheduled round at most every `roundLogEvery`, 15m; a selection request of `roundLogSelected` PRs or more as `selection`)
-- merged/closed PRs are asked once.
+- Merged PRs are asked once. Closed PRs may reopen and are checked again after `EndCheckEvery` (10 minutes). Selected URLs are removed from queued batches.
 - A PR GitHub returns null for is `GONE` ("not found"), never left "checking…"
 - without gh it says it needs gh.
 - The fetch (`github.FetchPRs`, `lookupPRs` in `watchinfo.go`) takes each PR from the first of these that has it:
   - first from ccs watch's state while a watcher runs and its last full pass is under `watchStuck` (`limitMax`) old (see 1)
   - then, for what that doesn't hold, from ccs prs's shared fetch (`prs-fetch.json`, `fromFetchWithin`, `cachedFetch`) while under `prsFresh` old (it also replaces a behind watcher's older record)
-  - then from an answer any ccs process kept in `pr-known.json` under `knownShare` (1m) old, or merged or closed whatever its age (`fromKnownWithin`; every source honours the landing's `LandingFresh`)
+  - then from an answer any ccs process kept in `pr-known.json` under `knownShare` (1m) old, or closed within `EndCheckEvery`, or merged whatever its age (`fromKnownWithin`; every source honours the landing's `LandingFresh`)
   - so several lists share each minute's lookups instead of each asking (`TestSharedLookupsCutGitHubCalls` measures it; `shareLookups` off is the old order)
   - GitHub is asked only about the rest (`queryPRs` counts each request in callcount.go)
   - (1) `fromWatch`, `watchedInfo`: `PRInfo.watched`, so `Status` is the watcher's verdict
     - older than `watchServeFresh` (15m), a watcher held back by a rate limit, each marked `AsOf` its last read, so recovering from a refusal never asks GitHub about the PRs it holds
-- the same order is every PR reader's: `ccs prs` drops a claim already known merged or closed without `EndState`, and triage's `OpenPRsByOwner` reads the shared fetch when it is newer than the watcher's state
-- every answer is kept as the PR's last known status in `pr-known.json` beside the settings (see 1), so a restart asks nothing about merged and closed PRs and shows open ones as they were until their lookup lands
+- the same order is every PR reader's: `ccs prs` drops a claim already known merged without `EndState`, and triage's `OpenPRsByOwner` reads the shared fetch when it is newer than the watcher's state
+- every answer is kept as the PR's last known status in `pr-known.json` beside the settings (see 1), so a restart asks nothing about merged and recently closed PRs and shows open ones as they were until their lookup lands
   - (1) `keepKnownPRs`, rewritten unchanged after `knownRefresh`, 20s, so its time stays fresh enough to share
     - `readKnownPRs` also takes the merged and closed PRs v0.257.5 kept in `pr-final.json` that it lacks
     - rewritten unchanged only after `knownRefresh`

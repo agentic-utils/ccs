@@ -174,6 +174,8 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 ## Telling a PR's session: prtell.go
 
+- In a focused diff, `prTellStart` captures the code target and the head that came with the files. `diffQuote` walks the patch once on opening, before wrapping or inserting threads. The excerpt stays fixed through refreshes and confirmation. Only the editable text goes into the line’s draft. `tellDraft` identifies the exact draft to clear after successful delivery. The browser uses the same editor and target.
+
 - `prtell.go` - i on the PR screen (`prTellStart`): the review box with `prReview.tell` set (kind `tellOwner`, never posted to GitHub), so drafts, the web page's focus and the update restart treat it as a review's. `prTellKey` and `prTellBox` are its keys and rows. `tellText` fills it in, on one line, since the box holds one.
 - `tellTarget` is who gets it: `prOwnerSession`, running (`tellRunning`, `deliverTo`, as the message box sends), or closed with its folder still there (y/n, then `tellOpen` resumes it with the message as its brief), else the orchestrator, else a new session. Enter works the target out again and sends nothing when it isn't the one the box names. An owner the list doesn't hold yet is refused, never doubled.
 - A PR no session has goes to the orchestrator (`m.orchID`, `prTell.orch`), running or reopened, with `tellHandOut` added to the message: hand it to a session that claims it. It never claims the PR itself.

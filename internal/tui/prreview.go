@@ -41,6 +41,7 @@ type prReview struct {
 	asking      bool
 	asComment   bool    // asking to post a draft after the PR ended
 	commentOnly bool    // opened with c on a finished PR, even if it reopens
+	quote       string  // selected patch excerpt frozen when i opens
 	tell        *prTell // not a review: a message to the PR's session (prtell.go)
 }
 

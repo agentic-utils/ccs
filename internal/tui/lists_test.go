@@ -1358,3 +1358,25 @@ func TestFilterCompletedTasksByReasonAndName(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkedTodoPRState(t *testing.T) {
+	for _, width := range []int{190, 100} {
+		m := listModel(t)
+		m.width, m.height = width, 54
+		const url = "https://github.com/o/r/pull/7"
+		addAs(t, "boss", "", "Check the patch", url, "")
+		m.prs = map[string]github.PRInfo{url: {State: "OPEN", Checks: "FAILURE", AsOf: time.Now().Add(-time.Hour)}}
+		m = openPop(m)
+		v := strip2(m.View())
+		for _, want := range []string{"checks failing", "as of", url} {
+			if !strings.Contains(v, want) {
+				t.Fatalf("missing %s: %s", want, v)
+			}
+		}
+		web := strip2(strings.Join(m.webModal(), "\n"))
+		if !strings.Contains(web, "checks failing") || !strings.Contains(web, url) {
+			t.Fatal(web)
+		}
+		t.Log(web)
+	}
+}

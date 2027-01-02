@@ -265,3 +265,16 @@ func TestOlderAnswerNeverReplacesANewer(t *testing.T) {
 		t.Error("an answer with no time is never older or newer")
 	}
 }
+
+func TestCachedPRs(t *testing.T) {
+	now := time.Now()
+	watchServing(t, false, now, map[string]*WatchedPR{prA: {URL: prA, State: "open", ReadAt: now.Add(-time.Hour)}})
+	if p := CachedPRs([]string{prA}, now)[prA]; p.State != "OPEN" || p.AsOf.IsZero() {
+		t.Fatal(p)
+	}
+	keepKnownPRs(map[string]PRInfo{prA: {State: "MERGED"}}, now)
+	got := CachedPRs([]string{prA, "unknown"}, now)
+	if len(got) != 1 || got[prA].State != "MERGED" {
+		t.Fatal(got)
+	}
+}

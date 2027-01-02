@@ -399,3 +399,15 @@ func keepKnownPRs(got map[string]PRInfo, now time.Time) {
 		state.LogActivity("pr lookups: couldn't keep the PRs' last known status: %v", err)
 	}
 }
+
+// CachedPRs returns only local answers, including links outside the TUI's PR scope.
+func CachedPRs(urls []string, now time.Time) map[string]PRInfo {
+	out := lastKnown(urls)
+	for u, p := range out {
+		if now.Sub(p.Read) < knownShare {
+			p.AsOf = time.Time{}
+			out[u] = p
+		}
+	}
+	return out
+}

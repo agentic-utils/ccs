@@ -111,7 +111,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - `pageNotes` lists people, bots and deleted accounts separately and marks mismatched snapshots unverified.
 - A change to the PR head clears the human approval label before any optional review reads.
 - The selected page remembers the list head and timestamp so a lagging list does not trigger repeated reads.
-- The right pane shows the conversation, description or diff (`model.prTab`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
+- The right pane shows the conversation, description, diff or actions (`model.prTab`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
   - (1) f (also Tab/Shift+Tab outside ^O) `nextPRView` and `showPRView` (Shift+Tab cycles backwards), each view keeping its scroll
     - Space (the pane only: on the list it marks) and b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff, }/{ the unresolved threads (`nextThread`)
@@ -252,3 +252,9 @@ merge marks are independent. ^Z uses the normal undo history. The TUI reads
 the shared marks on startup and on the live tick, off the drawing path.
 `needsRows`, `needsPRs` and the phone’s needs list omit marked PRs.
 The all-PR list still groups them by their original status.
+
+## Actions
+
+`actionview.go` shares a read between the two PR screens' terminal and connected browser readers. The selected PR owns an `actionView`. Each `prPlace` tracks its cursor and scroll. Changing PR, job or tab invalidates pending results and timers. A running job schedules the next read after five seconds, or fifteen while idle or blurred. A failed live read backs off for at least fifteen seconds and honours GitHub’s reset time. A finished job stops polling. Browser snapshots include a window of rows with space above and below for native scrolling.
+
+`internal/github/actions.go` reads workflow runs for the head SHA, their jobs, third-party check runs and commit statuses through the ordinary ETag path. The log store ignores suffix ranges. Read the first 64 KiB through the rate limiter without caching it on disk, then use Content-Range to request the rest or just the last 2 MiB by byte offset. Keep lines in a shared second with the current step until a runner boundary marks the next step. If the timestamps are unusable, retain one block. In either layout the last error marker takes precedence over the failed step’s end. The browser escapes it like the rest of the pane.

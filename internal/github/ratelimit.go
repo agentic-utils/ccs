@@ -622,6 +622,9 @@ func prune(l *ghLimits, now time.Time) {
 // refusals (noteAnswered); a 304 from ghGet counts as answered. While this
 // machine can't reach GitHub it fails at once too (reaching, offline.go).
 func ghCall(args ...string) ([]byte, error) {
+	return ghWith(RunGH, args...)
+}
+func ghWith(run func(...string) ([]byte, error), args ...string) ([]byte, error) {
 	if ghStopped() {
 		return nil, ErrStopped
 	}
@@ -632,7 +635,7 @@ func ghCall(args ...string) ([]byte, error) {
 	}
 	out, err := reaching(isRead(args), func() ([]byte, error) {
 		countCall(resource)
-		return RunGH(args...)
+		return run(args...)
 	})
 	if rerr, ok := refusalOf(out, err); ok {
 		return out, refusedAfter(resource, "gh "+strings.Join(args[:min(len(args), 2)], " "), rerr, retryAfterHeader(out, time.Now()))

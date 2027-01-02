@@ -360,7 +360,7 @@ func TestSessionPRDiffSwitch(t *testing.T) {
 			if pane {
 				m = tap(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 			}
-			for _, want := range []string{partDesc, partDiff, partAct} {
+			for _, want := range []string{partDesc, partDiff, partActions, partAct} {
 				var snap webSnap
 				m.webScreenSnap(&snap)
 				title := strip2(snap.screen.parts[0].lines[0])
@@ -393,7 +393,7 @@ func TestSessionPRDiffSwitchWhileEditing(t *testing.T) {
 		t.Fatal("filter owns letters")
 	}
 	m = tap(t, m, keyEscape, runes("f"), runes("f"))
-	if !m.showingDiff() || !strings.Contains(strip2(m.View()), "conversation [f]") {
+	if !m.showingDiff() || !strings.Contains(strip2(m.View()), "actions [f]") {
 		t.Fatal("f after leaving filter")
 	}
 	m = tap(t, m, runes("c"), runes("f"))
@@ -406,7 +406,7 @@ func TestSessionPRDiffSwitchClick(t *testing.T) {
 	for _, w := range []int{44, 80, 190} {
 		m := sessionPRsModel(t)
 		m.width = w
-		for _, want := range []string{partDesc, partDiff, partAct, partDesc} {
+		for _, want := range []string{partDesc, partDiff, partActions, partAct, partDesc} {
 			x, y := paneCell(t, m, "[f]")
 			if y != sideHead {
 				t.Fatal("shortcut outside heading")

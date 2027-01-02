@@ -33,7 +33,7 @@ func threadsDiff(t *testing.T, w, h int, files []github.PRFile, threads ...githu
 	m.width, m.height = w, h
 	m = openBoardKey(t, m)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m, cmd := key(m, runes("n"))
 	return runAll(t, m, cmd)
 }
 
@@ -177,6 +177,7 @@ func TestNextUnresolvedThread(t *testing.T) {
 			t.Fatalf("%s to %q with its code:\n%s", step.k, step.want, strip2(m.View()))
 		}
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab}) // the conversation
 	m, cmd := key(m, runes("}"))
 	m = runAll(t, m, cmd)
@@ -201,7 +202,7 @@ func TestThreadsFitThePane(t *testing.T) {
 	outdated.ID, outdated.Line, outdated.Outdated = "o", 0, true
 	for _, w := range []int{190, 120, 80, 60} {
 		m := threadsDiff(t, w, 40, []github.PRFile{{Path: "a.go", Status: "modified", Patch: threadPatch}}, long, folded, outdated)
-		if w >= 80 && pageRow(m, "diff  │") < 0 || w >= 80 && !strings.Contains(strings.Split(strip2(m.View()), "\n")[2], "2 unresolved") {
+		if w >= 80 && pageRow(m, "diff  actions") < 0 || w >= 80 && !strings.Contains(strings.Split(strip2(m.View()), "\n")[2], "2 unresolved") {
 			t.Errorf("%d wide: the heading counts them:\n%s", w, strip2(m.View()))
 		}
 		lines, _, _ := m.diffLines(m.prPaneWidth())
@@ -223,7 +224,7 @@ func TestThreadJumpStaysWithRequestingReader(t *testing.T) {
 			}
 			files := []github.PRFile{{Path: "a.go", Status: "added", Patch: patch.String()}}
 			m := threadsDiff(t, 90, 32, files, said("1", "a.go", 60, "one here"))
-			m = tap(t, m, runes("f"))
+			m = tap(t, m, runes("f"), runes("f"))
 			sc := m.prScr
 			if mode != "browser cached" {
 				delete(m.prFiles, sc.sel)
@@ -248,7 +249,7 @@ func TestThreadJumpStaysWithRequestingReader(t *testing.T) {
 			}
 			m = runAll(t, m, cmd)
 			if mode == "browser left diff" {
-				m = tap(t, m, runes("f"), runes("f"))
+				m = tap(t, m, runes("f"), runes("f"), runes("f"))
 			}
 			var target *prPlace
 			switch mode {

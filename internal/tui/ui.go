@@ -6051,7 +6051,6 @@ var keysMoved = []string{
 	"Esc only leaves the message box, never interrupting a busy session",
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 	"^Y lists what needs you (was ^T Y); in a text box, Alt+Y puts back what you cut (was ^Y)",
-	"PR rows show human approvals. Conversation shows which commit each reviewer approved, with bots apart",
 	"^O shows session PRs, / filters, o opens the browser and f cycles through conversation, description and diff",
 	"^T C opens settings; ^X Y copies the last reply",
 	"^T C now includes list, steps, pane, browser and phone settings. Space shows choices",

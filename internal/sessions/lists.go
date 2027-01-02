@@ -55,6 +55,9 @@ type Item struct {
 	// BlockedBy is what it waits on (blockers.go): it doesn't count as work
 	// to do now while any holds.
 	BlockedBy []Blocker `json:"blocked_by,omitempty"`
+	// A field seen on load can be deliberately cleared. An absent field
+	// may instead be waiting for an unreadable companion file.
+	notesKnown, blockersKnown bool
 	// extra is the fields it was read with that this build doesn't know,
 	// written back as they were (listkeep.go).
 	extra map[string]json.RawMessage

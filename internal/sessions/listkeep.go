@@ -115,8 +115,9 @@ func saveKept[V any](lf ListsFile, path, what string, pick func(Item) (V, bool))
 // item with none.
 func restoreBlockers(lf *ListsFile) {
 	restoreKept(lf, BlockersPath(), func(it *Item, k blockersKept) {
-		if it.Open() && len(it.BlockedBy) == 0 && k.Created.Equal(it.Created) {
+		if !it.blockersKnown && it.Open() && len(it.BlockedBy) == 0 && k.Created.Equal(it.Created) {
 			it.BlockedBy = k.BlockedBy
+			it.blockersKnown = len(k.BlockedBy) > 0
 			if len(it.BlockedBy) > 0 {
 				it.InProgress = false
 			}
@@ -128,8 +129,9 @@ func restoreBlockers(lf *ListsFile) {
 // none, closed ones too: one may be reopened.
 func restoreNotes(lf *ListsFile) {
 	restoreKept(lf, NotesPath(), func(it *Item, k notesKept) {
-		if it.Notes == "" && k.Created.Equal(it.Created) {
+		if !it.notesKnown && it.Notes == "" && k.Created.Equal(it.Created) {
 			it.Notes = k.Notes
+			it.notesKnown = k.Notes != ""
 		}
 	})
 }
@@ -175,7 +177,7 @@ func restoreKept[V any](lf *ListsFile, path string, put func(*Item, V)) {
 
 // itemFields is the JSON names Item's own fields use.
 var itemFields = func() map[string]bool {
-	m := map[string]bool{"progress_for": true}
+	m := map[string]bool{"progress_for": true, "notes_cleared": true, "blockers_cleared": true}
 	t := reflect.TypeFor[itemJSON]()
 	for i := range t.NumField() {
 		f := t.Field(i)
@@ -200,6 +202,8 @@ type itemJSON Item
 // assignment or a parent's handover item. Record which assignment
 // actually started. The first release wrote only in_progress.
 type savedItem struct {
+	NotesCleared    bool `json:"notes_cleared,omitempty"`
+	BlockersCleared bool `json:"blockers_cleared,omitempty"`
 	itemJSON
 	ProgressFor *progressAssignment `json:"progress_for,omitempty"`
 }
@@ -225,6 +229,8 @@ func (t *Item) UnmarshalJSON(data []byte) error {
 		}
 	}
 	*t = Item(a.itemJSON)
+	t.notesKnown = a.NotesCleared || t.Notes != ""
+	t.blockersKnown = a.BlockersCleared || len(t.BlockedBy) > 0
 	// Pre-progress writers preserve unknown fields even when blocking or
 	// closing a task. Don't restart it when the blocker expires.
 	if p := a.ProgressFor; !t.Open() || len(t.BlockedBy) > 0 || p != nil && (p.Assignee != t.Assignee || !p.Created.Equal(t.Created)) {
@@ -240,7 +246,10 @@ func (t *Item) UnmarshalJSON(data []byte) error {
 // MarshalJSON writes an item with any fields it was read with that this
 // build doesn't know.
 func (t Item) MarshalJSON() ([]byte, error) {
-	saved := savedItem{itemJSON: itemJSON(t)}
+	saved := savedItem{itemJSON: itemJSON(t),
+		NotesCleared:    t.notesKnown && t.Notes == "",
+		BlockersCleared: t.blockersKnown && len(t.BlockedBy) == 0,
+	}
 	if t.InProgress {
 		saved.ProgressFor = &progressAssignment{Created: t.Created, Assignee: t.Assignee}
 	}

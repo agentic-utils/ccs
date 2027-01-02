@@ -728,3 +728,18 @@ func TestTodoMoveSaveFailure(t *testing.T) {
 		t.Errorf("uncommitted transfer: %v %v", got, err)
 	}
 }
+
+func TestLossCloseUnreadable(t *testing.T) {
+	h := newHandoverFixture(t)
+	h.stubNotices(t, nil)
+	addTodo(t, "worker", "finish")
+	if err := os.WriteFile(ListsPath(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Close("worker", CloseOpts{Force: true}); err == nil || !strings.Contains(err.Error(), TodosLeave) || h.signalled != 0 {
+		t.Fatal("unsafe close", err)
+	}
+	if _, err := Close("worker", CloseOpts{Force: true, Todos: TodosLeave}); err != nil || h.signalled != 1 {
+		t.Fatal("cannot leave", err)
+	}
+}

@@ -213,3 +213,42 @@ func TestProgressSurvivesOnlySameAssignment(t *testing.T) {
 		}
 	}
 }
+
+func TestLossClearedFields(t *testing.T) {
+	listFiles(t)
+	if _, err := AddItem(ListActor{Name: "worker", ID: "w1"}, ListOwner{Name: "worker", ID: "w1"}, "finish", "", "", listNow, "review"); err != nil {
+		t.Fatal(err)
+	}
+	change := func(clear bool) {
+		if err := WithLists(func(f *ListsFile) bool {
+			it := &f.Sessions["worker"].List(DefaultList).Items[0]
+			it.Notes = "old"
+			if clear {
+				it.Notes = ""
+				it.BlockedBy = nil
+			}
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(false)
+	stale := map[string][]byte{}
+	for _, p := range []string{NotesPath(), BlockersPath()} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale[p] = b
+	}
+	change(true)
+	for p, b := range stale {
+		if err := os.WriteFile(p, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	it := LoadLists().Sessions["worker"].List(DefaultList).Items[0]
+	if it.Notes != "" || len(it.BlockedBy) > 0 {
+		t.Fatal("restored cleared fields", it)
+	}
+}

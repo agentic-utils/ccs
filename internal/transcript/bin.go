@@ -124,7 +124,7 @@ func sessionParts(conv Conversation) (files, dirs []string) {
 
 // BinConversation moves a Claude conversation into the bin. Nothing is copied:
 // if any part can't be moved, those that were go back and it fails.
-func BinConversation(conv Conversation, now time.Time) (e BinEntry, err error) {
+func BinConversation(conv Conversation, now time.Time, checkClosed func(string) error) (e BinEntry, err error) {
 	if conv.SessionID == "" || conv.FilePath == "" {
 		return e, errors.New("it has no transcript")
 	}
@@ -151,6 +151,9 @@ func BinConversation(conv Conversation, now time.Time) (e BinEntry, err error) {
 		meta, err := json.Marshal(e)
 		if err == nil {
 			err = os.WriteFile(filepath.Join(e.Dir, "meta.json"), meta, 0o600)
+		}
+		if err == nil && checkClosed != nil {
+			err = checkClosed(conv.SessionID)
 		}
 		var moved []BinPart
 		for _, p := range e.Parts {

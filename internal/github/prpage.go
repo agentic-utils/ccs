@@ -333,19 +333,10 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 	merged := map[string]bool{}
 	for _, node := range pr.Commits.Nodes {
 		c := node.Commit
-		if len(c.Parents.Nodes) != c.Parents.TotalCount {
-			continue
-		}
-		switch c.Parents.TotalCount {
-		case 2:
-			if !base[c.Parents.Nodes[1].Oid] {
-				continue
-			}
-			merged[c.Oid] = true
-			fallthrough
-		case 1:
+		if len(c.Parents.Nodes) > 0 {
 			parents[c.Oid] = c.Parents.Nodes[0].Oid
 		}
+		merged[c.Oid] = c.Parents.TotalCount == 2 && len(c.Parents.Nodes) == 2 && base[c.Parents.Nodes[1].Oid]
 	}
 	distance := map[string]int{}
 	onlyBase := map[string]bool{}
@@ -368,7 +359,7 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 			if r.State != "APPROVED" {
 				continue
 			}
-			a := PageApproval{Bot: r.Author != nil && botReviewer(r.Author.Login, r.Author.Kind), Login: r.Author.name(), Behind: -1}
+			a := PageApproval{Deleted: r.Author == nil || r.Author.Login == "", Bot: r.Author != nil && botReviewer(r.Author.Login, r.Author.Kind), Login: r.Author.name(), Behind: -1}
 			if r.Commit != nil {
 				a.Commit = transcript.CleanText(r.Commit.Oid)
 			}
@@ -534,7 +525,7 @@ func Backoff(now time.Time) []string {
 // of the paginated conversation and any subsequent non-opinionated comments.
 type PageApproval struct {
 	Login, Commit string
-	Bot           bool
+	Bot, Deleted  bool
 	OnlyBase      string // the base branch when only its merges followed
 	Behind        int    // -1 if ancestry is unknown
 }

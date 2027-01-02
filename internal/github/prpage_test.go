@@ -153,7 +153,7 @@ func TestApprovalAfterBaseUpdates(t *testing.T) {
  "commits":{"nodes":[{"commit":{"oid":"abc","parents":{"totalCount":2,"nodes":[{"oid":"old"},{"oid":"base"}]}}}]}`, 1)
 	for _, base := range []string{"base", "unrelated"} {
 		p, err := parsePRPage(pageURL, []byte(strings.Replace(raw, `"oid":"base"`, `"oid":"`+base+`"`, 1)), time.Time{})
-		if err != nil || len(p.Approvals) != 2 || !p.Approvals[1].Bot || (p.Approvals[0].OnlyBase == "main") != (base == "base") {
+		if err != nil || len(p.Approvals) != 2 || p.Approvals[0].Behind != 1 || !p.Approvals[1].Bot || (p.Approvals[0].OnlyBase == "main") != (base == "base") {
 			t.Fatalf("%+v %v", p.Approvals, err)
 		}
 	}
@@ -172,5 +172,13 @@ func TestOldApprovalsNeedAccountTypes(t *testing.T) {
 		if _, ok := CachedPRPage(pageURL); ok != known {
 			t.Fatalf("known=%v cached=%v", known, ok)
 		}
+	}
+}
+
+func TestApprovalFromDeletedAccount(t *testing.T) {
+	raw := strings.Replace(pageAnswer, `"author":null`, `"author":null,"latestOpinionatedReviews":{"totalCount":1,"nodes":[{"author":null,"state":"APPROVED","commit":{"oid":"abc"}}]}`, 1)
+	p, err := parsePRPage(pageURL, []byte(raw), time.Time{})
+	if err != nil || len(p.Approvals) != 1 || !p.Approvals[0].Deleted {
+		t.Fatalf("%+v %v", p.Approvals, err)
 	}
 }

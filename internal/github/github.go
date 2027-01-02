@@ -1952,6 +1952,10 @@ func readPull(n *WatchedPR) error {
 	if err := ghJSON(&pr, fmt.Sprintf("repos/%s/pulls/%d", n.Repo, n.Number)); err != nil {
 		return err
 	}
+	// A partial read can skip reviews while the new checks are failing.
+	if n.Head != pr.Head.SHA {
+		n.HumanApproval = ""
+	}
 	n.Head, n.Draft, n.AutoMerge = pr.Head.SHA, pr.Draft, pr.AutoMerge != nil
 	n.pullState, n.pullUpdatedAt = pr.State, pr.UpdatedAt
 	n.MergedAt = pr.MergedAt
@@ -2103,10 +2107,10 @@ func botReviewer(login, kind string) bool {
 func humanApproval(latest map[string]reviewOf, bots map[string]bool, head string) string {
 	label := ""
 	for who, r := range latest {
-		if who == "" || bots[who] || r.state != "APPROVED" {
+		if who == "" || bots[who] || r.state != "APPROVED" || head == "" || r.commit == "" {
 			continue
 		}
-		if r.commit != "" && r.commit == head {
+		if r.commit == head {
 			return "approved"
 		}
 		label = "approved, older commit"

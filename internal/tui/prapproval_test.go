@@ -49,7 +49,7 @@ func TestApprovalNotes(t *testing.T) {
 func TestPRApprovalLayout(t *testing.T) {
 	for _, width := range []int{190, 100} {
 		page := longPage(boardReady, 1, 1)
-		page.Approvals = []github.PageApproval{{Login: "ana", Commit: "old", OnlyBase: "main"}, {Login: "sam", Commit: "old2", Behind: 3}, {Login: "checks", Commit: page.Head, Bot: true}}
+		page.Approvals = []github.PageApproval{{Login: "ana", Commit: "old", OnlyBase: "main"}, {Login: "sam", Commit: "old2", Behind: 3}, {Login: "checks", Commit: page.Head, Bot: true}, {Login: "ghost", Deleted: true, Commit: page.Head}}
 		m := openPage(t, page, width, 54)
 		p := m.prs[boardReady]
 		p.Watched = nil
@@ -66,7 +66,7 @@ func TestPRApprovalLayout(t *testing.T) {
 		if !strings.Contains(strip2(strings.Join(parts, "\n")), "bot approvals") {
 			t.Fatal("missing approval details in browser")
 		}
-		for _, want := range []string{"approved, older commit", "only main merged in since", "3 commits ago", "bot approvals", "checks on the latest commit"} {
+		for _, want := range []string{"approved, older commit", "only merges from main since", "3 commits ago", "bot approvals", "deleted account on the latest commit", "checks on the latest commit"} {
 			if !strings.Contains(v, want) {
 				t.Errorf("width %d missing %q", width, want)
 			}
@@ -92,5 +92,47 @@ func TestPageFollowsChangedHeadAtSameTimestamp(t *testing.T) {
 	m = runAll(t, m, m.prScreenFollow())
 	if calls != 1 || m.prScreenFollow() != nil {
 		t.Fatal("expected one read for the new head")
+	}
+}
+
+func TestApprovalFilter(t *testing.T) {
+	m := openPage(t, longPage(boardReady, 1, 1), 100, 54)
+	p := m.prs[boardReady]
+	p.Watched = nil
+	p.HumanApproval = "approved, older commit"
+	m.prs[boardReady] = p
+	m.prScr.filter.SetValue("approved older")
+	for _, r := range m.screenRows() {
+		if r.url == boardReady {
+			return
+		}
+	}
+	t.Fatal("filter hid the visible approval label")
+}
+
+func TestApprovalPageAheadOfList(t *testing.T) {
+	page := longPage(boardReady, 1, 1)
+	m := openPage(t, page, 100, 54)
+	p := m.prs[boardReady]
+	p.Head, p.UpdatedAt = "next", "t1"
+	m.prs[boardReady] = p
+	calls := 0
+	fetchPRPage = func(url, updated string, force bool) (github.PRPage, error) {
+		calls++
+		page.Head, page.UpdatedAt = "newest", "t2"
+		return page, nil
+	}
+	m = runAll(t, m, m.prScreenFollow())
+	if calls != 1 || m.prScreenFollow() != nil || m.pageCmd(boardReady, false) != nil {
+		t.Fatal("repeated read against unchanged list")
+	}
+	m.prPages[boardReady].err = "failed"
+	if m.prScreenFollow() == nil {
+		t.Fatal("failed read must be retried")
+	}
+	m.prPages[boardReady].busy = false
+	m.prPages[boardReady].err = ""
+	if m.pageCmd(boardReady, true) == nil {
+		t.Fatal("manual refresh suppressed")
 	}
 }

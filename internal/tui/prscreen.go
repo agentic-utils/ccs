@@ -133,11 +133,11 @@ type prSettledMsg struct{ url string }
 
 // prPageState is a PR's page as read this run.
 type prPageState struct {
-	checkedHead string // list head at last request, even if GitHub was ahead
-	reread      bool   // a post finished during this read
-	page        github.PRPage
-	err         string
-	busy        bool
+	checkedHead, checkedUpdated string // list snapshot at last request, even if GitHub was ahead
+	reread                      bool   // a post finished during this read
+	page                        github.PRPage
+	err                         string
+	busy                        bool
 }
 
 // prFilesState is a PR's files as read this run.
@@ -460,14 +460,18 @@ func (m *model) pageCmd(u string, force bool) tea.Cmd {
 	if st.busy {
 		return nil
 	}
-	updated := m.prs[u].UpdatedAt
-	if st.headChanged(m.prs[u]) {
+	p := m.prs[u]
+	updated := p.UpdatedAt
+	if !force && st.page.URL == u && st.err == "" && updated != "" && st.checkedHead == p.Head && st.checkedUpdated == updated {
+		return nil
+	}
+	if st.headChanged(p) {
 		force = true
 	}
 	if !force && st.page.URL == u && updated != "" && st.page.UpdatedAt == updated {
 		return nil // what's held is current
 	}
-	st.checkedHead = m.prs[u].Head
+	st.checkedHead, st.checkedUpdated = p.Head, updated
 	st.busy = true
 	return func() tea.Msg {
 		p, err := fetchPRPage(u, updated, force)
@@ -599,7 +603,7 @@ func (m *model) applyPRFiles(msg prFilesMsg) tea.Cmd {
 // GitHub timestamps have second precision. A new head can share the
 // cached timestamp. Check it once even if the two reads disagree.
 func (st *prPageState) headChanged(p github.PRInfo) bool {
-	return p.Head != "" && st.page.Head != "" && p.Head != st.page.Head && p.Head != st.checkedHead
+	return p.Head != "" && st.page.Head != "" && p.Head != st.page.Head
 }
 
 // prScreenFollow reads the selected PR's page again when the shared state

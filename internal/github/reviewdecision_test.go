@@ -233,3 +233,11 @@ func TestWatchApprovalLabel(t *testing.T) {
 		pr.reviewOn = append(pr.reviewOn, "new")
 	}
 }
+
+func TestApprovalLabelNeedsKnownCommits(t *testing.T) {
+	for _, ids := range [][2]string{{"", "h"}, {"h", ""}, {"", ""}} {
+		if got := humanApproval(map[string]reviewOf{"rev": {"APPROVED", ids[0]}}, nil, ids[1]); got != "" {
+			t.Errorf("%v: %q", ids, got)
+		}
+	}
+}

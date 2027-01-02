@@ -40,12 +40,13 @@ type chatTickResult struct {
 }
 
 type sendDoneMsg struct {
-	msgID  string        // non-empty for a send that may use the message socket
-	images []pastedImage // attachments on the outgoing message
-	id     string
-	note   string
-	err    error
-	text   string // what was sent, given back to its box when nothing was (errUnsent)
+	fromBox bool
+	msgID   string        // non-empty for a send that may use the message socket
+	images  []pastedImage // attachments on the outgoing message
+	id      string
+	note    string
+	err     error
+	text    string // what was sent, given back to its box when nothing was (errUnsent)
 	// keepDraft: the text wasn't typed in the box (a command's result, ^S), so
 	// a failure puts nothing back there.
 	keepDraft bool
@@ -1072,7 +1073,7 @@ func (m *model) sendLine(conv transcript.Conversation, draft, payload string) te
 			}
 		}()
 		note, err := deliverTo(kind, target, id, name, wire, msgID)
-		return sendDoneMsg{id: id, msgID: msgID, note: note, err: err, text: draft, images: images}
+		return sendDoneMsg{fromBox: true, id: id, msgID: msgID, note: note, err: err, text: draft, images: images}
 	}
 }
 

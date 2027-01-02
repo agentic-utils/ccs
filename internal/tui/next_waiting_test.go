@@ -151,3 +151,51 @@ func TestFirstTabCountsTheSelectedSession(t *testing.T) {
 		t.Errorf("then the question never visited: %q", selected(m))
 	}
 }
+
+func TestMessageBack(t *testing.T) {
+	for _, width := range []int{190, 100} {
+		m := tabModel(t)
+		m.width, m.height = width, 54
+		for _, id := range []string{"menu", "gone", "live", "live", "automatic"} {
+			next, _ := m.Update(sendDoneMsg{id: id, fromBox: id != "automatic"})
+			m = next.(model)
+		}
+		m.syncChatDraft()
+		start := selected(m)
+		m.chatInput.SetValue("unfinished")
+		for step, want := range []string{"live", "menu", "menu"} {
+			if step == 1 {
+				seen := m.webFocus()
+				for i, name := range actionKeys["^X B"] {
+					k, err := parseWebKey(name)
+					if err != nil {
+						t.Fatal(err)
+					}
+					done := make(chan bool, 1)
+					w := webKeyMsg{key: k, size: webSize{width, 54, width - 40, 42}, focus: seen, done: done}
+					if i == 1 {
+						w.after = "ctrl+x"
+					}
+					n, _ := m.Update(w)
+					m = n.(model)
+					if !<-done {
+						t.Fatal("browser refused", name)
+					}
+				}
+			} else {
+				m, _ = chord(m, "b")
+			}
+			if m.chatDrafts[start] != "unfinished" || m.chatInput.Value() != "" {
+				t.Fatal("draft moved")
+			}
+
+			if selected(m) != want {
+				t.Fatalf("got %s want %s", selected(m), want)
+			}
+		}
+		t.Log(strip2(m.View()))
+		if !strings.Contains(m.noteMsg, "no earlier") {
+			t.Fatal(m.noteMsg)
+		}
+	}
+}

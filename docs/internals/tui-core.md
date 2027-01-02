@@ -138,3 +138,16 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 CCS_CPUPROFILE=cpu.out ./ccs   # record a CPU profile of the whole run (or ^T Q to start/stop one, saved beside the update log); go tool pprof -top cpu.out
 ./ccs profile --kind cpu --seconds 20   # profile the running ccs TUI from another shell (--role watch|mcp|serve, --pid N, --list)
 ```
+
+### Prompt cache expiry
+
+The terminal, browser and real pane use the same session header. For Claude,
+`transcript.PromptCache` tracks the hour prefix and five-minute tail. A read
+refreshes the portion used, even without a write. The first record of each
+reply approximates the [request start](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+Sidechains are ignored. Compaction clears the estimate until a new write
+identifies a lifetime. Only expired tokens count towards the reload estimate.
+
+`driftSig` includes the selected cache time and sizes. On the idle clock,
+`frameClock` also records which portions have expired, so crossing either
+deadline changes the frame within a minute without adding a timer.

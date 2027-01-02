@@ -185,6 +185,32 @@
   let tabs = [];
 
 
+  // Trackpads emit many fractional rows per frame. Keep the remainder
+  // for this target only, and allow at most 20 posts/s even on loopback.
+  let wheelTarget, wheelSend, wheelPixels = 0, wheelBusy = false;
+  function wheelRows(e, target, send) {
+    e.preventDefault();
+    const line = parseFloat(getComputedStyle(body).lineHeight) || 17.5;
+    if (target !== wheelTarget) {
+      wheelTarget = target;
+      wheelPixels = 0;
+    }
+    wheelSend = send;
+    const unit = e.deltaMode === 1 ? line : e.deltaMode === 2 ? body.clientHeight : 1;
+    wheelPixels = Math.max(-100 * line, Math.min(100 * line, wheelPixels + e.deltaY * unit));
+    if (wheelBusy) return;
+    wheelBusy = true;
+    async function flush() {
+      const rows = Math.trunc(wheelPixels / line);
+      if (!rows) { wheelBusy = false; return; }
+      wheelPixels -= rows * line;
+      try { await wheelSend(rows); }
+      catch (err) { showErr(err); }
+      finally { setTimeout(flush, 50); }
+    }
+    setTimeout(flush, 50);
+  }
+
   function lines(el, ls) {
     const html = (ls || []).join("\n");
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
@@ -286,6 +312,7 @@
       failed?.();
       showErr(e);
     });
+    return paneQueue;
   }
   function drawSections(screen) {
     screenFoot.hidden = !screen;
@@ -1034,18 +1061,21 @@
     if (!modal.hidden || e.target.closest("a") || e.target.closest(".fold")) return;
     if (sel && row?.dataset.id === sel) press(["enter"], syncDraft(), sel);
   });
-  function heldPointer(e, action) {
-    if (!heldMouse || chord || recovering) return;
-    e.preventDefault();
-    const mouse = {...cellAt(bottom, e), action};
-    post("/key?" + sizes(), {keys:[], mouse, focus, reader}).catch(showErr);
-  }
   bottom.addEventListener("click", e => {
     body.focus();
-    heldPointer(e, "focus");
+    if (!heldMouse || chord || recovering) return;
+    e.preventDefault();
+    const mouse = {...cellAt(bottom, e), action:"focus"};
+    post("/key?" + sizes(), {keys:[], mouse, focus, reader}).catch(showErr);
   });
   bottom.addEventListener("wheel", e => {
-    if (e.deltaY && !e.ctrlKey) heldPointer(e, e.deltaY < 0 ? "up" : "down");
+    if (!heldMouse || chord || recovering || !e.deltaY || e.ctrlKey || e.shiftKey) return;
+    const seen = focus, cell = cellAt(bottom, e), layout = sizes();
+    wheelRows(e, "held:" + seen + ":" + layout + ":" + cell.line + ":" + cell.col, rows => {
+      if (!heldMouse || chord || recovering || seen !== focus || layout !== sizes()) return;
+      const mouse = {...cell, action:"scroll", rows};
+      return post("/key?" + layout, {keys:[], mouse, focus:seen, reader});
+    });
   }, {passive:false});
   // Clicks the TUI answers, made here the same way: through the key that
   // does the same, so ccs decides as it does for its own click. The summary

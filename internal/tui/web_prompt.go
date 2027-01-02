@@ -60,11 +60,8 @@ func (m model) webHeldMouse(w webKeyMsg) (model, bool) {
 	switch w.mouse.Action {
 	case "focus":
 		m.focusHeldPane(h)
-	case "up", "down":
-		delta := 3
-		if w.mouse.Action == "up" {
-			delta = -3
-		}
+	case "scroll":
+		delta := min(max(w.mouse.Rows, -100), 100)
 		x := w.mouse.Col
 		if sw := m.sidebarWidth(); sw > 0 {
 			x += sw + 1
@@ -85,6 +82,6 @@ func (m model) webHeldMouse(w webKeyMsg) (model, bool) {
 }
 
 type webHeldEvent struct {
-	Action    string
-	Line, Col int
+	Action          string
+	Line, Col, Rows int
 }

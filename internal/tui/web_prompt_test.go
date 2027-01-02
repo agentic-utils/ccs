@@ -41,7 +41,7 @@ func TestWebReviewAtPageSize(t *testing.T) {
 		t.Fatal("terminal authorised unseen review")
 	}
 	for range 20 {
-		send(page().focus, &webHeldEvent{Action: "down"})
+		send(page().focus, &webHeldEvent{Action: "scroll", Rows: 3})
 	}
 	send(old, nil)
 	if len(*calls) != 0 || m.webReview().revTop != 0 {
@@ -133,9 +133,9 @@ func TestWebPreviewWheel(t *testing.T) {
 	for i, l := range s.bottom {
 		line := ansi.Strip(l)
 		if j := strings.Index(line, "draft line 02"); j >= 0 {
-			w := webKeyMsg{reader: "browser", focus: s.focus, size: webSize{width: 200, pane: 140, rows: 30}, mouse: &webHeldEvent{Action: "down", Line: i, Col: ansi.StringWidth(line[:j])}}
+			w := webKeyMsg{reader: "browser", focus: s.focus, size: webSize{width: 200, pane: 140, rows: 30}, mouse: &webHeldEvent{Action: "scroll", Rows: 7, Line: i, Col: ansi.StringWidth(line[:j])}}
 			n, _ := m.Update(w)
-			if mn(n.(model), h).previewTop() != 3 {
+			if mn(n.(model), h).previewTop() != 7 {
 				t.Fatal("wheel missed preview")
 			}
 			return

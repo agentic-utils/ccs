@@ -2177,6 +2177,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if webGaveUp(w.ctx) {
 			return m, nil
 		}
+		if suffix := m.reviewSuffix(w.size.pane, w.size.rows); suffix != "" && w.after != "draft" {
+			var ok bool
+			w.focus, ok = strings.CutSuffix(w.focus, suffix)
+			if !ok || w.size.rows <= 0 || w.size.pane <= 0 || w.focus == "" {
+				if w.done != nil {
+					w.done <- false
+				}
+				return m, nil
+			}
+		}
+		if w.mouse != nil {
+			n, ok := m.webHeldMouse(w)
+			if w.done != nil {
+				w.done <- ok
+			}
+			return n, nil
+		}
 		if w.after == "top" {
 			// A title click must never type into a draft or clear a query.
 			ok := m.prScr == nil && !m.popupOpen() && !m.prompting() && !m.chording() && !m.resizing && w.focus == m.webListFocus()
@@ -2237,12 +2254,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		opening := m.prScr != nil && m.prScr.review == nil && !m.prScr.filtering
 		// A long prompt can fit on the terminal and need pages in the
 		// browser. Use the width webSessionSnap drew while reading its key.
-		cols := m.paneCols
-		if m.prScr == nil && w.size.pane > 0 && m.heldKeysActive() {
-			m.paneCols = w.size.pane
-		}
-		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) { m.fromPage = true; return m.Update(w.key) })
-		after.paneCols = cols
+		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) {
+			cols, height := m.paneCols, m.height
+			if w.size.pane > 0 && (m.heldKeysActive() || m.runShown() || m.webReview() != nil) {
+				m.paneCols = w.size.pane
+				if w.size.rows > 0 {
+					m.height = w.size.rows
+				}
+			}
+			defer m.pageReview()()
+			m.fromPage = true
+			res, cmd := m.Update(w.key)
+			after := res.(model)
+			after.paneCols, after.height = cols, height
+			return after, cmd
+		})
 		after.fromPage = false
 		if after.quitting && after.restart == "" { // Enter with nothing listed, say: it would take the page with it
 			if w.done != nil {
@@ -4249,6 +4275,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if k == "ctrl+s" && m.runSendable() {
 			stats.Record("tui.run_send_ask", stats.Key)
+			m.run.choice++
 			m.run.asking = true
 			return m, nil
 		}

@@ -2,12 +2,16 @@ package transcript
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -628,18 +632,28 @@ func ParseAgyFile(path string, cutoff time.Time, maxSize int64) (*Conversation, 
 			c.AgyPrint, c.Spawned = true, true
 			kept := c
 			ParseCacheMu.Lock()
-			ParseCache[path] = parsedFile{size: info.Size(), modTime: info.ModTime(), conv: &kept}
+			if ParseCache[path] == cached {
+				cached.conv = &kept
+				ParseCache[path] = cached
+			}
 			ParseCacheMu.Unlock()
 		}
 		return &c, nil
 	}
-	conv, err := parseAgyUncached(path, info)
+	var next agyCheckpoint
+	conv, err := scanAgy(path, info, cached, &next)
 	if conv != nil {
 		conv.ReadAt = readAt
 	}
 	if err == nil {
 		ParseCacheMu.Lock()
-		ParseCache[path] = parsedFile{size: info.Size(), modTime: info.ModTime(), conv: conv}
+		if cur, present := ParseCache[path]; present == ok && cur == cached {
+			entry := parsedFile{size: info.Size(), modTime: info.ModTime(), conv: conv}
+			if next.digest != nil {
+				entry.agy = &next
+			}
+			ParseCache[path] = entry
+		}
 		ParseCacheMu.Unlock()
 	}
 	return conv, err
@@ -650,6 +664,21 @@ func agyConversationCwd(id string, sum AgySummary) string {
 }
 
 func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
+	return scanAgy(path, info, parsedFile{}, nil)
+}
+
+// Save before inferring a turn end from the file time. The next prompt
+// changes that inference, and a result can still change an earlier tool.
+type agyCheckpoint struct {
+	digest  []byte
+	raw     Conversation
+	steps   agySteps
+	prompts int
+	last    AgyRecord
+	hasRec  bool
+}
+
+func scanAgy(path string, info os.FileInfo, cached parsedFile, save *agyCheckpoint) (*Conversation, error) {
 	id := AgyConvIDFromPath(path)
 	if id == "" {
 		return nil, nil
@@ -667,6 +696,36 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 		Size:      info.Size(),
 	}
 
+	prompts := 0
+	var lastRec AgyRecord
+	hasRec := false
+	steps := agySteps{thought: -1}
+	h := sha256.New()
+	var offset int64
+	if prev := cached.agy; prev != nil && cached.size < info.Size() {
+		if _, err := io.CopyN(h, f, cached.size); err != nil {
+			return nil, err
+		}
+		if bytes.Equal(h.Sum(nil), prev.digest) {
+			offset = cached.size
+			*conv = prev.raw
+			conv.Size = info.Size()
+			conv.Messages = slices.Clip(conv.Messages)
+			conv.Tools = slices.Clone(conv.Tools)
+			conv.Asks = slices.Clip(conv.Asks)
+			conv.Spawns = slices.Clip(conv.Spawns)
+			conv.outputs = slices.Clip(conv.outputs)
+			steps, prompts, lastRec, hasRec = prev.steps, prev.prompts, prev.last, prev.hasRec
+			steps.results = slices.Clip(steps.results)
+			conv.Title, conv.ParentID = "", ""
+			conv.IsCustomTitle, conv.Spawned, conv.AgyBusy = false, false, false
+		} else {
+			h.Reset()
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return nil, err
+			}
+		}
+	}
 	sum, hasSum := AgySummaries()[id]
 	if hasSum {
 		if name := AgyLaunchName(AgyWorkspacePaths(sum.WorkspaceURIs)); name != "" {
@@ -684,13 +743,9 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 	}
 	conv.Cwd = agyConversationCwd(id, sum)
 
-	prompts := 0
-	var lastRec AgyRecord
-	hasRec := false
-	steps := agySteps{thought: -1}
-
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	r := &io.LimitedReader{R: f, N: info.Size() - offset}
+	sc := bufio.NewScanner(io.TeeReader(r, h))
+	sc.Buffer(make([]byte, min(128<<10, max(4096, r.N))), 64<<20)
 	m := markOf(conv)
 	for sc.Scan() {
 		cleanSince(conv, m)
@@ -785,12 +840,22 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 			}
 		}
 	}
+	cleanSince(conv, m)
+	var end [1]byte
+	if save != nil && sc.Err() == nil && r.N == 0 && info.Size() > 0 {
+		if _, err := f.ReadAt(end[:], info.Size()-1); err == nil && end[0] == '\n' {
+			*save = agyCheckpoint{digest: h.Sum(nil), raw: *conv, steps: steps, prompts: prompts, last: lastRec, hasRec: hasRec}
+			if hasRec && AgyFinal(lastRec) {
+				conv.Tools = slices.Clone(conv.Tools)
+			}
+		}
+	}
 	if hasRec && AgyFinal(lastRec) {
 		// The last turn is over: its final record was written as it ended.
 		steps.stepEnd(conv, info.ModTime())
 		steps.turnEnded(conv, info.ModTime())
 	}
-	cleanSince(conv, m)
+
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}

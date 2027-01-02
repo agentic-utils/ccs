@@ -445,6 +445,7 @@ type parsedFile struct {
 	modTime time.Time
 	conv    *Conversation
 	codex   *codexCheckpoint
+	agy     *agyCheckpoint
 }
 
 var (

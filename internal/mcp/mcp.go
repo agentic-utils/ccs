@@ -893,7 +893,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	if name == "wait_until" {
 		return waitUntilCall(raw)
 	}
-	if name == "send_message" || name == "read_messages" {
+	if name == "send_message" || name == "read_messages" || name == "message_status" {
 		return messageCall(name, raw)
 	}
 	if name == "subscribe_events" || name == "unsubscribe_events" || name == "list_events" {

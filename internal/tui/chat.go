@@ -40,12 +40,13 @@ type chatTickResult struct {
 }
 
 type sendDoneMsg struct {
-	msgID  string        // non-empty for a send that may use the message socket
-	images []pastedImage // attachments on the outgoing message
-	id     string
-	note   string
-	err    error
-	text   string // what was sent, given back to its box when nothing was (errUnsent)
+	fromBox bool
+	msgID   string        // non-empty for a send that may use the message socket
+	images  []pastedImage // attachments on the outgoing message
+	id      string
+	note    string
+	err     error
+	text    string // what was sent, given back to its box when nothing was (errUnsent)
 	// keepDraft: the text wasn't typed in the box (a command's result, ^S), so
 	// a failure puts nothing back there.
 	keepDraft bool
@@ -75,9 +76,18 @@ func (m *model) selectionMoved() {
 	}
 }
 
+// resetMessageWalk also covers mouse, search and browser selection changes.
+// A history jump records its destination before moving the selection.
+func (m *model) resetMessageWalk() {
+	if m.messageIndex != 0 && m.selectedSession() != m.messageAt {
+		m.messageIndex, m.messageAt = 0, ""
+	}
+}
+
 // syncChatDraft gives the message box the selected session's draft, keeping
 // the one it held with its own session.
 func (m *model) syncChatDraft() {
+	m.resetMessageWalk()
 	id := ""
 	if len(m.filtered) > 0 {
 		id = m.filtered[m.cursor].conv.SessionID
@@ -1072,7 +1082,7 @@ func (m *model) sendLine(conv transcript.Conversation, draft, payload string) te
 			}
 		}()
 		note, err := deliverTo(kind, target, id, name, wire, msgID)
-		return sendDoneMsg{id: id, msgID: msgID, note: note, err: err, text: draft, images: images}
+		return sendDoneMsg{fromBox: true, id: id, msgID: msgID, note: note, err: err, text: draft, images: images}
 	}
 }
 
@@ -1463,6 +1473,13 @@ func (m model) peerLabels(conv transcript.Conversation) map[int]string {
 	}
 	out := make(map[int]string, len(conv.Peers))
 	for _, p := range conv.Peers {
+		if p.MessageID != "" {
+			out[p.Idx] = transcript.CleanText(p.Addr)
+			if label := m.sentLabels[p.MessageID]; label != "" {
+				out[p.Idx] += " · " + label
+			}
+			continue
+		}
 		id := e.index.Other(conv.SessionID, p, sockets, peerName)
 		arrived := id != ""
 		if id == "" {

@@ -10,6 +10,10 @@ Click a session to select it or double-click to open its terminal tab. Click a c
 
 In the message box, **Ctrl+K** cuts to the end, **Ctrl+U** to the start and **Ctrl+W** cuts the previous word. **Alt+Y** puts the last cut back in this browser tab. The **keys** panel also has buttons for these actions.
 
+Click a question or permission prompt to give it the keyboard. Use the wheel over the prompt or an option preview to scroll it. On a review, scroll to the last answer before pressing Enter. Confirmations and rename prompts take the keyboard until you finish or cancel them.
+
+When ccs runs a `!` command locally, Page Up and Page Down scroll its output. Press **Ctrl+S**, then `o` to send the output or `e` to send just the exit code. Esc cancels the choice.
+
 Paste a screenshot into the message box or drop an image on the page. Short conversations sit above the box. Long conversations load from the end. Scroll up for more, press Shift+↑ for the oldest message or use Shift+↓ or **Jump to bottom** for the newest.
 
 ### Pull requests

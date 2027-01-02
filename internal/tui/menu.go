@@ -62,10 +62,13 @@ type heldMenu struct {
 	box     textinput.Model // the Other… field or the note box, whichever is open
 	shownAt time.Time       // when this step first showed: menuFresh from it
 	readAt  int             // first body row when reading a long prompt, zero follows the cursor
-	revTop  int             // the review's first line on screen, when it's taller than the pane
-	revSeen bool            // the review's last line has been on screen: only then does Enter send it
-	prevTop int             // the preview box's first line on screen, for prevAt's option
-	prevAt  [2]int          // the step and cursor prevTop scrolls: another option's preview starts at its top
+
+	webRevTop int // independent of terminal review scrolling
+
+	revTop  int    // the review's first line on screen, when it's taller than the pane
+	revSeen bool   // the review's last line has been on screen: only then does Enter send it
+	prevTop int    // the preview box's first line on screen, for prevAt's option
+	prevAt  [2]int // the step and cursor prevTop scrolls: another option's preview starts at its top
 }
 
 // previewTop is the first line of the highlighted option's preview on
@@ -374,7 +377,7 @@ func (m *model) menuNext(h mcp.HeldPrompt, name string, mn *heldMenu) tea.Cmd {
 	if len(h.Questions) == 1 {
 		return m.menuSubmit(h, name, mn)
 	}
-	mn.revTop, mn.revSeen = 0, false
+	mn.webRevTop, mn.revTop, mn.revSeen = 0, 0, false
 	m.setHeldNote("") // what it said was about the question just answered
 	mn.goStep(mn.step+1, h.Questions)
 	return nil

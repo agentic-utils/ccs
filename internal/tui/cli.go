@@ -342,6 +342,7 @@ Key bindings:
                   does for 3 days
   Ctrl+X O        Go to its tab (iTerm tab or tmux pane), or resume it in one;
                   works while its question has the keys (Enter answers there)
+  Ctrl+X B        Go back through sessions you messaged from the box.
   Ctrl+X K        Close it and its tab. Claude can take up to 2m to hand over.
                   Codex and agy get no final turn. Mid-task, y closes and f skips
                   handover. Ctrl+Z resumes the session.

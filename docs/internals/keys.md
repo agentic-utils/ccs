@@ -173,3 +173,6 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - A row must never act on something the user hasn't seen: one for a PR of the session's (`palettePRs`, ^O ^X M/D/C/O/S) stops at ^O's PRs tab with a row chosen and a note naming the chord to press, since replaying it all acted on whichever PR came first. ^O ^X A (marking) still runs, always in the PRs tab.
   - Those rows are left out for a session with no PRs, the needs-you screen's name their PR, and the title names the selected session (`paletteOn`), since the popup covers a small screen.
 - ^T F while it's open starts a ^T chord that closes it
+
+The terminal and browser share ^X B. Only a successful sendDoneMsg marked fromBox puts its recipient first and resets the history cursor. Decisions handle the chord locally before the session list.
+Moving to a different session outside the history walk resets it, including after reaching the end.

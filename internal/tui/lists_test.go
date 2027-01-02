@@ -18,7 +18,9 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
+	"golang.org/x/sys/unix"
 )
 
 // listModel is a list of a named orchestrator and an unnamed session, with
@@ -1378,5 +1380,48 @@ func TestLinkedTodoPRState(t *testing.T) {
 			t.Fatal(web)
 		}
 		t.Log(web)
+	}
+}
+
+func TestListDrawDoesNotReadPRFiles(t *testing.T) {
+	old := state.SettingsPath
+	dir := t.TempDir()
+	state.SettingsPath = filepath.Join(dir, "settings.json")
+	t.Cleanup(func() { state.SettingsPath = old })
+	m := listModel(t)
+	const url = "https://github.com/o/r/pull/7"
+	addAs(t, "boss", "", "Check the patch", url, "")
+	m = openPop(m)
+	// Change both files after the snapshot. A frame must not notice, even
+	// when the OS caches the bytes or doesn't maintain access times.
+	files := []string{filepath.Join(dir, "pr-known.json"), github.PRWatchStatePath()}
+	past := time.Unix(1000000000, 0)
+	for i, path := range files {
+		body := []string{`{"https://github.com/o/r/pull/7":{"info":{"state":"MERGED"},"at":"2025-01-02T00:00:00Z"}}`, `{}`}[i]
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 100 {
+		rows := m.listTabRows(todosKey)
+		if len(rows) != 1 || rows[0].item.prState != "" {
+			t.Fatalf("draw picked up a disk change: %+v", rows)
+		}
+	}
+	for _, path := range files {
+		var st unix.Stat_t
+		if err := unix.Stat(path, &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.Atim.Sec != past.Unix() {
+			t.Fatalf("drawing read %s", path)
+		}
+	}
+	m.listPRs = m.listPRs.Refresh()
+	if !strings.Contains(m.listTabRows(todosKey)[0].item.prState, "merged") {
+		t.Fatal("refresh missed the new answer")
 	}
 }

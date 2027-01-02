@@ -174,25 +174,65 @@ func lookupPRsWithin(gh string, urls []string, now time.Time, maxAge time.Durati
 // GitHub: ccs watch's record whatever its age, or the one kept from an
 // earlier answer, whichever is newer. AsOf says when it was GitHub's.
 func lastKnown(urls []string) map[string]PRInfo {
-	st, _ := cachedWatchState()
-	known := loadKnownPRs()
+	snapshot := PRSnapshot{}.Refresh()
 	out := map[string]PRInfo{}
 	for _, u := range urls {
-		var best PRInfo
-		if w := st.PRs[u]; w != nil && !w.readAt().IsZero() {
-			best = watchedInfo(w)
-			best.AsOf = w.readAt()
-		}
-		if k, ok := known[u]; ok && k.At.After(best.AsOf) {
-			best = k.Info
-			best.AsOf = k.At
-		}
-		if !best.AsOf.IsZero() {
-			best.Read = best.AsOf
-			out[u] = best
+		if p := snapshot.latest(u); !p.Read.IsZero() {
+			out[u] = p
 		}
 	}
 	return out
+}
+
+// PRSnapshot is immutable after publication. Refresh runs at startup and
+// on the live worker. Lookup never stats a file or waits on a cache lock.
+type PRSnapshot struct {
+	watch PRWatchState
+	known map[string]knownPR
+	files [2]prFileStamp
+}
+
+type prFileStamp struct {
+	path string
+	mod  time.Time
+	size int64
+}
+
+func (s PRSnapshot) Refresh() PRSnapshot {
+	s.watch, _ = cachedWatchState()
+	var files [2]prFileStamp
+	for i, path := range []string{knownPRsPath(), finalPRsPath()} {
+		if fi, err := os.Stat(path); err == nil {
+			files[i] = prFileStamp{path, fi.ModTime(), fi.Size()}
+		}
+	}
+	if files != s.files {
+		s.known = loadKnownPRs()
+		s.files = files
+	}
+	return s
+}
+
+func (s PRSnapshot) latest(u string) PRInfo {
+	var best PRInfo
+	if w := s.watch.PRs[u]; w != nil && !w.readAt().IsZero() {
+		best = watchedInfo(w)
+		best.AsOf = w.readAt()
+	}
+	if k, ok := s.known[u]; ok && k.At.After(best.AsOf) {
+		best = k.Info
+		best.AsOf = k.At
+	}
+	best.Read = best.AsOf
+	return best
+}
+
+func (s PRSnapshot) Lookup(u string, now time.Time) PRInfo {
+	p := s.latest(u)
+	if now.Sub(p.Read) < knownShare {
+		p.AsOf = time.Time{}
+	}
+	return p
 }
 
 // knownPRsPath keeps every PR's last answer, so a restarted list (an update
@@ -323,9 +363,11 @@ var knownMu sync.Mutex
 
 // KnownPRs is every PR's last known status, as earlier lookups left it,
 // each marked AsOf when it was known.
-func KnownPRs() map[string]PRInfo {
+func KnownPRs() map[string]PRInfo { return PRSnapshot{known: loadKnownPRs()}.KnownPRs() }
+
+func (s PRSnapshot) KnownPRs() map[string]PRInfo {
 	out := map[string]PRInfo{}
-	for u, k := range loadKnownPRs() {
+	for u, k := range s.known {
 		p := k.Info
 		p.AsOf, p.Read = k.At, k.At
 		out[u] = p
@@ -398,16 +440,4 @@ func keepKnownPRs(got map[string]PRInfo, now time.Time) {
 	if err := WriteJSON(knownPRsPath(), m); err != nil {
 		state.LogActivity("pr lookups: couldn't keep the PRs' last known status: %v", err)
 	}
-}
-
-// CachedPRs returns only local answers, including links outside the TUI's PR scope.
-func CachedPRs(urls []string, now time.Time) map[string]PRInfo {
-	out := lastKnown(urls)
-	for u, p := range out {
-		if now.Sub(p.Read) < knownShare {
-			p.AsOf = time.Time{}
-			out[u] = p
-		}
-	}
-	return out
 }

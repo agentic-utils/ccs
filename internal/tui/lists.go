@@ -724,31 +724,26 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 			}
 		}
 	}
-	var urls []string
-	for _, row := range out {
-		if strings.HasPrefix(row.url, "https://github.com/") && strings.Contains(row.url, "/pull/") {
-			urls = append(urls, row.url)
+	now := time.Now()
+	for i := range out {
+		row := &out[i]
+		if row.item == nil || row.url == "" {
+			continue
 		}
-	}
-	if len(urls) > 0 {
-		cached := github.CachedPRs(urls, time.Now())
-		for i := range out {
-			row := &out[i]
-			info := cached[row.url]
-			if live := m.prs[row.url]; live.State != "" && (info.State == "" || live.Read.After(info.Read)) {
-				info = live
-			}
-			if info.State == "" || row.item == nil {
-				continue
-			}
-			glyph, colour := prLook(info)
-			label := m.prWhy(info)
-			if info.State == "OPEN" && label != "open" {
-				label = "open · " + label
-			}
-			row.item.prState = "\033[" + colour + "m" + glyph + " " + label + "\033[0m"
-			row.text += " " + row.item.prState
+		info := m.listPRs.Lookup(row.url, now)
+		if live := m.prs[row.url]; live.State != "" && (info.State == "" || live.Read.After(info.Read)) {
+			info = live
 		}
+		if info.State == "" {
+			continue
+		}
+		glyph, colour := prLook(info)
+		label := m.prWhy(info)
+		if info.State == "OPEN" && label != "open" {
+			label = "open · " + label
+		}
+		row.item.prState = "\033[" + colour + "m" + glyph + " " + label + "\033[0m"
+		row.text += " " + row.item.prState
 	}
 	return out
 }

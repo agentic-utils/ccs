@@ -135,6 +135,12 @@ func (m model) timedBrief() briefNote {
 	if m.listOnly() && m.bandCols > 0 {
 		m.width = m.bandCols
 	}
+	if m.blurred && len(m.webViews) > 0 {
+		m.width = 0
+	}
+	for _, v := range m.webViews {
+		m.width = max(m.width, v.width)
+	}
 	_, b := m.briefLine()
 	if strings.HasPrefix(b.text, "sending to ") {
 		return briefNote{}
@@ -153,7 +159,7 @@ func (m *model) syncBrief(now time.Time) tea.Cmd {
 	if b.text == "" {
 		return nil
 	}
-	if m.blurred {
+	if m.briefPaused() {
 		if !c.started.IsZero() {
 			c.left = max(0, c.left-now.Sub(c.started))
 			c.started = time.Time{}

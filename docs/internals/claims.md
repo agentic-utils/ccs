@@ -40,6 +40,7 @@ read_before: changing ccs claim, ccs depends, or who opened and merged a PR
 
 ## Claims across a restart
 
+- A listing prunes only unchanged claim sets from its process scan. Restart keeps the saved claims until their replacement is on disk under the same lock.
 - Claims across a restart (`internal/github/carry.go`): a claim is alive only in the process that made it (`claimLive`), so `stopAndResume` calls `sessions.HoldClaims` before the stop (see 1) and `sessions.CarryClaims` once resumed, which rewrites each with the new pid and start for the same session id only, never over one another running session holds by then, and never while the old process still runs (`DropHeldClaims` when it couldn't be stopped).
   - (1) the PR and thread claims of that session id and pid, copied to `restart-claims.json` beside the settings, changed only under the claims lock
 - A resume still at a question in its tab gets them later: `claimOpeners`, `afterPass` and `ClaimAs` carry whatever is held (`heldClaimsKeep`, 24h), and `claimOpeners` leaves a held PR alone for `heldClaimsGuard` (10m) rather than claim it for its opener.

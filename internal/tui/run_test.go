@@ -772,3 +772,12 @@ func TestBangLateMenuWaitsForFreshStatus(t *testing.T) {
 		t.Fatalf("command not typed once: %v", calls)
 	}
 }
+
+func TestLossOfflineReturn(t *testing.T) {
+	m := boxModel(t, "waiting", t.TempDir())
+	m.giveBack("gone", "!ls")
+	m.dropDrafts()
+	if m.chatDrafts["gone"] != "!ls" {
+		t.Fatal("lost returned command")
+	}
+}

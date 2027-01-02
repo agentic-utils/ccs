@@ -588,3 +588,44 @@ func TestOrderRank(t *testing.T) {
 		}
 	}
 }
+
+func TestLossConcurrentClaim(t *testing.T) {
+	live := claimEnv(t)
+	now := time.Now()
+	if _, err := Claim(claimA, false, now); err != nil {
+		t.Fatal(err)
+	}
+	FetchOpenPRs = func(string, string) (map[string]*WatchedPR, error) { return map[string]*WatchedPR{}, nil }
+	EndState = func(string) (string, error) {
+		x := PRClaim{Session: "new", Name: "beta", PID: 999, ProcStart: newStart}
+		LiveByPID = func() map[int]PRClaim { return map[int]PRClaim{999: x, os.Getppid(): live[os.Getppid()]} }
+		if err := WithClaims(func(c *ClaimsFile) bool { c.Claims[claimB] = []PRClaim{x}; return true }); err != nil {
+			t.Fatal(err)
+		}
+		return "merged", nil
+	}
+	if _, err := PRsList("a", "o", false, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(LoadClaims().Claims[claimB]) != 1 {
+		t.Fatal("lost concurrent claim")
+	}
+}
+
+func TestLossFailedCarry(t *testing.T) {
+	live := carryEnv(t)
+	if err := sessions.HoldClaims("s-worker", 501); err != nil {
+		t.Fatal(err)
+	}
+	resumeWorker(live)
+	old := saveClaimsRecord
+	defer func() { saveClaimsRecord = old }()
+	saveClaimsRecord = func(string, any) error { return errors.New("disk full") }
+	if CarryClaims() == nil || len(loadHeldClaims()) != 1 {
+		t.Fatal("lost held claims on failed save")
+	}
+	saveClaimsRecord = old
+	if err := CarryClaims(); err != nil || len(loadHeldClaims()) != 0 || LoadClaims().Claims[claimA][0].PID != 502 {
+		t.Fatal("retry", err)
+	}
+}

@@ -819,3 +819,16 @@ func TestAutoUpdateOptIn(t *testing.T) {
 		t.Errorf("off is saved too, so it isn't read as an older install: %s", b)
 	}
 }
+
+func TestLossManualRestart(t *testing.T) {
+	m := boxModel(t, "waiting", t.TempDir())
+	m.sessionJobs = 1
+	m.restartReady = "/new"
+	if got, _ := m.restartIntoReady(); got.quitting {
+		t.Error("ready restart during job")
+	}
+	res, _ := m.Update(upgradeDoneMsg{path: "/new"})
+	if res.(model).quitting {
+		t.Error("install restart during job")
+	}
+}

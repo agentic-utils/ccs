@@ -152,7 +152,7 @@ func (m model) readyNow() bool {
 func (m model) restartIntoReady() (model, tea.Cmd) {
 	// A manual check or a previously shown offer may finish after a
 	// review starts. Keep the installed binary ready for the next try.
-	if why := m.prActionBlocker(); why != "" {
+	if why := m.updateBlocker(); why != "" {
 		m.note("Update ready · " + why + " · ^T N when finished")
 		return m, nil
 	}
@@ -233,9 +233,10 @@ type uiState struct {
 	// fields: an older ccs's restore state loads with them ignored.
 	// Drafts is unsent text in message boxes by session, so an update never
 	// waits on a forgotten draft (draftCarryMax caps it).
-	Drafts   map[string]string      `json:"drafts,omitempty"`
-	Returned map[string][]string    `json:"returned,omitempty"`
-	Images   map[string]savedImages `json:"images,omitempty"`
+	Drafts        map[string]string      `json:"drafts,omitempty"`
+	ReturnedInBox map[string]bool        `json:"returned_in_box,omitempty"`
+	Returned      map[string][]string    `json:"returned,omitempty"`
+	Images        map[string]savedImages `json:"images,omitempty"`
 	// A session restart can finish before the new process registers.
 	Restarting map[string]int `json:"restarting,omitempty"`
 	// Carry saved text and commit only. Never restore a confirmation or submission.
@@ -274,6 +275,7 @@ func (m model) uiState() uiState {
 		}
 	}
 	s.Reviews = m.prUnsent
+	s.ReturnedInBox = m.returnedInBox
 	s.Returned = m.returnedDrafts
 	s.Images = m.draftImages(s.Drafts)
 	if len(m.filtered) > 0 {
@@ -308,6 +310,7 @@ func (m *model) restore(s uiState) {
 	m.previewScroll = max(0, s.PreviewScroll)
 	m.restartDraftPID = s.Restarting
 	m.prUnsent = s.Reviews
+	m.returnedInBox = s.ReturnedInBox
 	m.returnedDrafts = s.Returned
 	m.restoreImages(s.Images)
 	for id, d := range s.Drafts { // the selected one's goes into the box at the next syncChatDraft

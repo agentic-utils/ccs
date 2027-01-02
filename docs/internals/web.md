@@ -114,3 +114,19 @@ for putting it aside or bringing it back. Its button sends the same
 Ctrl+X P sequence as the keyboard, including the focus from the frame
 the user saw. A change to the shared marks file advances the view
 generation so an open page updates without a reload.
+
+### Popup mouse input and short notes
+
+The top entry in `popupStack` decides whether the browser forwards mouse input.
+For mouse-enabled popups, `webModal` binds the rendered rows,
+dimensions and hidden targets (including document IDs) to a token. The page
+captures it on pointer down and uses the event stream's dimensions. After
+rechecking the token, `popupEvent` translates cells to terminal coordinates
+and uses the normal mouse handler. Full-screen tabs start at row zero.
+Only the visible popup contributes to the token, so a transcript update
+underneath leaves it valid. The shared `wheelRows` helper groups popup motion into three-line
+steps and sends at most eight steps per request, at least 50 ms apart, with
+only one wheel request outstanding. A changed token invalidates pending motion.
+
+Each focused visible page renews a three-second lease for the brief note clock.
+Blur drops its lease. This leaves terminal focus, idle and notification rules alone.

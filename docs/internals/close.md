@@ -24,6 +24,7 @@ The server verifies the parent through a live ancestor and requires the original
     - `Why` opens it, the reaper's reason
   - (3) listing them, and after a turn saying it didn't tick, cancel, drop or hand them over though asked to first, `unticked`
     - the parent is told by `tellParent`
+- If lists.json cannot be read, close keeps the worker running unless the caller explicitly chooses `--force --todos leave`.
 - `Todos` is `TodosMove` (refused up front with no running parent) or `TodosLeave`
 - `MoveOpenTodos` copies the open items to the parent's todos with `(from <name>)` (`withFrom`), link and assignee kept, and ticks the originals done by `movedBy` ("ccs close"), under one `WithLists`.
 - Blockers move with them (`todoMove`): a copy keeps its own (`carried`: one on another moved item names that copy), and any other open item's blocker on a moved item names its copy on the parent's todos (`repoint`), so a move never unblocks anything.

@@ -7,6 +7,8 @@ read_before: changing what ccs records as a decision, how it is read from transc
 
 ## The record
 
+- A correction can span two monthly writes. When all months read successfully, a missing replacement leaves the original available for another correction.
+
 - A `Decision` is one choice someone made: title, context, options with the chosen ones marked, why, who (`ByUser`, `ByAgent`) and how ccs knows (`Via*`). Kept for good, never sent anywhere.
 - An agent's guess at what the user wants is never recorded as the user's: only an answered question, or something they sent from ccs, is `ByUser`.
 - `Why` on the user's decision is only what they wrote (a note on the answer). An option's description is the agent's case for it and stays under the option.

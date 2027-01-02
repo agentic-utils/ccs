@@ -5010,6 +5010,9 @@ func NudgeTick(now time.Time) error {
 					}
 					sent = &nudgeSent{Head: p.Head, Told: told}
 				}
+				if c.Kind == "" && sessions.UsagePaused(c.Session, now) {
+					continue
+				}
 				body := nudgeText(p, reasons)
 				var pending *nudgePending
 				if c.Kind == transcript.KindCodex && sent.Pending != nil && bytes.Equal(sent.Pending.Key, nudgeFingerprint(p, body)) {

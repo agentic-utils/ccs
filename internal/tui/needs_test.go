@@ -675,3 +675,26 @@ func TestInterruptedChordAfterMove(t *testing.T) {
 		})
 	}
 }
+
+func TestUsagePauseGrouped(t *testing.T) {
+	now := time.Now().Truncate(time.Minute)
+	m, _ := needsModel(t, &now)
+	for _, id := range []string{"asked1", "asked2"} {
+		i, _ := m.itemAt(id)
+		c := &m.items[i].conv
+		c.UsageReset = now.Add(10 * time.Minute)
+		c.LastError, c.LastErrorTs = "429", now.Format(time.RFC3339)
+		if m.isStuck(*c) || !strings.Contains(strip2(m.headerSummary(*c, "", "")), "paused by the usage limit") {
+			t.Fatal(m.headerSummary(*c, "", ""))
+		}
+	}
+	m, _ = chordT(m, "y")
+	if v := strip2(m.View()); strings.Count(v, "paused by the usage limit") != 1 || !strings.Contains(v, "2 sessions paused") {
+		t.Fatal(v)
+	}
+	now = now.Add(15 * time.Minute)
+	m.syncNeeds()
+	if m.needs.usagePause != "" {
+		t.Fatal(m.needs.usagePause)
+	}
+}

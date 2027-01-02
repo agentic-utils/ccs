@@ -313,6 +313,9 @@ func triageSaid(conv transcript.Conversation, l sessions.LiveSession, prs []gith
 		t.unanswered = sessions.Unanswered(conv, sessions.StatNow(l.Stat, &conv), now)
 	}
 	t.Bucket, t.Reason = classify(r, t, said, scheds, now, stallAfter)
+	if r.Status != "waiting" && conv.UsagePaused(now) {
+		t.Bucket, t.Reason = BucketWaitingOnExternal, transcript.UsagePauseText(conv.UsageReset, now)
+	}
 	if t.Bucket == BucketWaitingOnUser && conv.Headless() {
 		// Nobody talks to a one-shot run: its answer goes to what started it.
 		t.Bucket, t.Reason = BucketIdle, "a one-shot run, which nobody answers: "+t.Reason

@@ -260,3 +260,28 @@ func TestUnconfirmedCodexNudge(t *testing.T) {
 		})
 	}
 }
+
+func TestUsagePauseDefersPRNudge(t *testing.T) {
+	live, sent := nudgeEnv(t)
+	pid := os.Getppid()
+	claimAs(t, live, pid, claimA)
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	writeWatchState(t, now, &WatchedPR{URL: claimA, State: "open", Head: "abc", Checks: "failing", Failing: []string{"build"}})
+	old := transcript.GetProjectsDir
+	dir := t.TempDir()
+	transcript.GetProjectsDir = func() string { return dir }
+	t.Cleanup(func() { transcript.GetProjectsDir = old })
+	if err := os.Mkdir(filepath.Join(dir, "project"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "project", live[pid].Session+".jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"assistant","timestamp":"2027-01-01T11:59:00Z","isApiErrorMessage":true,"error":"rate_limit","message":{"content":"You hit your limit · resets 12:20pm (UTC)"}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := NudgeTick(now); err != nil || len(*sent) != 0 {
+		t.Fatal(err, *sent)
+	}
+	if err := NudgeTick(now.Add(26 * time.Minute)); err != nil || len(*sent) != 1 {
+		t.Fatal(err, *sent)
+	}
+}

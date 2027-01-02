@@ -175,3 +175,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 - A Codex timeout emits `nudge_unconfirmed`. `nudgeSent.Pending` stores the retry time and a fingerprint of the head, unanswered comments and text. A fresh matching input in that thread cancels the retry.
 - a success emits `nudged`.
 - Tests stub `github.SendNudge` and `github.LiveByPID`
+
+Before reserving a PR nudge to Claude, `NudgeTick` checks the last MiB of the
+session transcript for a usage pause. A skipped nudge remains eligible on
+the next pass. A missing transcript leaves ordinary delivery unchanged.

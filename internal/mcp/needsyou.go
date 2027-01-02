@@ -88,7 +88,7 @@ func (s *NeedSession) Group(now time.Time, running func() (tasks, subagents int)
 	if s.waits() || s.stuckStarting(now) {
 		return NeedQuestion
 	}
-	if !s.Live {
+	if !s.Live || s.Conv.UsagePaused(now) {
 		return NeedNone
 	}
 	switch s.Stuck(now, running).Kind { // an error since it asked something is what matters now

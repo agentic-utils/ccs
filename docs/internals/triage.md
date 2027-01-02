@@ -122,3 +122,13 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - Appended to `state.TreeWidthLogPath` (`tree-width.jsonl` beside the activity log) by `state.AppendLines`, rotated to `.1` past `state.TreeWidthCap` (32MB).
 - `ccs tree-stats` (`RunTreeStats`, `readTreeWidth` reads `.1` then the file, `treeStats`) prints the median, p90 and most children per parent against `sessions.SuggestedSpan` and `sessions.MaxDepth`.
 - Tests point `state.TreeWidthLogPath` and `sessions.ParentsPath` at a temp folder
+
+### Usage pauses
+
+A Claude API error must identify a usage limit and give a reset clock and zone.
+`usageReset` resolves the date in that zone at the error timestamp. A new turn
+or assistant reply clears it. `UsagePaused` includes five minutes after reset
+for Claude to resume. Triage uses waiting_on_external, so todo nudges skip it.
+A pending question still takes priority. The session stays out of stuck and
+asked groups, with one summary in the Ctrl+Y footer. Ordinary stall rules
+return at expiry. Codex usage readings alone cannot identify a stopped turn.

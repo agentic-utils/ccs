@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -95,4 +96,14 @@ func tailConversation(path, id string, n int64) (transcript.Conversation, error)
 	}
 	transcript.FinishParse(&conv)
 	return conv, nil
+}
+
+// UsagePaused checks only when a PR nudge would otherwise be sent.
+func UsagePaused(id string, now time.Time) bool {
+	path := transcript.TranscriptPath(id)
+	if path == "" {
+		return false
+	}
+	c, err := tailConversation(path, id, statTail)
+	return err == nil && c.UsagePaused(now)
 }

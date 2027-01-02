@@ -248,6 +248,7 @@ Search filters (mixed with the words; -is:closed and the like negate):
   age:<1d, age:>7d Since its last message (h, d, w)
   kind:claude|codex|agy|subagent
   Filters alone list every match with no hits; an unknown x:y is looked for as text.
+  Type to replace the title with your search. Clear it to restore the title.
   Typing is: (or pr:, kind:) lists its values at the right of the search
 
 Key bindings:
@@ -335,7 +336,7 @@ Key bindings:
                   orchestrator set up, in a pinned section at the top of the list
   Alt+Up/Down     Move it among the pinned sessions
   Ctrl+X E        Edit its name (Claude only), as /rename does (while it runs: typed into its tab, once idle)
-  Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
+  Ctrl+X F        Show or hide session details and agent usage (clicking the line does too)
   Ctrl+X X        Shrink its file (Claude only), keeping the dialogue but not the
                   rewind history; Ctrl+Z puts the original back, and ccs bin
                   does for 3 days

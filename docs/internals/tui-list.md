@@ -19,7 +19,7 @@ The session list, ^G and ^Y use `sidelist.go` for item spans, scrolling the sele
   - (1) `movesOnly`: the mouse, arrows, page keys
     - anything that reorders, such as pinning, sorts itself
   - (2) `quietTick`: `chatTickMsg`, and a `chatTickResult` with no new lines and the same status, `sameStat`
-  - (3) `headerCounts` in `m.hdr`, `noteHeader`: `tabHint` and `waitingCount`, worked out in Update, never per frame
+  - (3) `headerCounts` in `m.hdr`, `noteHeader`: the counts for ^Y, worked out in Update, never per frame
     - `headerHint`/`headerWaiting` read them
 - Folders compare as a `group` value, never a built string, and `sortItems` reorders in place (`permute`), as does `nestFamilies`
 
@@ -43,7 +43,7 @@ The session list, ^G and ^Y use `sidelist.go` for item spans, scrolling the sele
 - In the PR screen's diff, `keepDiffLine` keeps the cursor on its code line when a resize wraps long lines anew.
 - A press on the divider (`onDivider`: column `sidebarWidth`, beside the list's rows) starts a drag (`dragSidebar`, `dividerMouse`, before the preview's own press handling): motion puts the divider at the pointer (`setSidebarWidth`, snapping to the default within `sidebarSnap` 2), the release saves
 - a second press within `dividerDoubleClick` puts the default back.
-- ^T W (`startResize`, refused with a note while the list is hidden or in its own pane, `resizeRefusal`) is the keyboard's way: `resizing` owns the keyboard (see 1), its `resizeHint` rows in place of the title and search rows as a chord's are
+- ^T W (`startResize`, refused with a note while the list is hidden or in its own pane, `resizeRefusal`) is the keyboard's way: `resizing` owns the keyboard (see 1), its `resizeHint` rows in place of the shared top line as a chord's are
   - (1) `resizeKey`, before anything else in Update: ←/→ and h/l a column, shift+←/→ and H/L `sidebarBigStep` stopping on the default (`stepSidebar`), 0 or = the default, Enter or Esc save and leave, Ctrl+C saves, leaves and quits as ever
 
 ## A row's marks and title

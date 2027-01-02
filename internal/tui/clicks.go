@@ -28,6 +28,13 @@ func (m *model) clickTitle(x int) {
 	if m.chording() || m.resizing { // the row is that key's hints
 		return
 	}
+	if m.prompting() {
+		return
+	}
+	if m.textInput.Value() != "" {
+		m.chatFocus, m.heldFocus = false, false
+		return
+	}
 	title := ansi.Strip(m.topRows(m.width)[0])
 	on := func(from, ends string) bool {
 		i := strings.Index(title, from)
@@ -47,6 +54,8 @@ func (m *model) clickTitle(x int) {
 		m.helpOpen, m.helpScroll = true, 0
 	case on("^Y ", " · ") && !on("  ", "^Y "):
 		m.toggleNeeds()
+	default:
+		m.chatFocus, m.heldFocus = false, false
 	}
 }
 

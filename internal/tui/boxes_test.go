@@ -170,7 +170,7 @@ func TestPromptKeepsTheCursorInView(t *testing.T) {
 		renaming := m
 		renaming.launchStep, renaming.renaming = 0, true
 		for what, m := range map[string]model{"launch": m, "rename": renaming} {
-			row := m.topRows(w)[1]
+			row := m.topRows(w)[0]
 			if ansi.StringWidth(row) > w {
 				t.Errorf("%s at %d is %d wide", what, w, ansi.StringWidth(row))
 			}

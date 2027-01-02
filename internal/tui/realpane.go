@@ -16,7 +16,7 @@ import (
 // docs/design/real-session-pane.md). With ccs in tmux, the selected live
 // Claude Code session's own pane is swapped in beside the list
 // (sessions.Borrower), laid out as ccs draws its own screen: a band pane
-// across the top with ccs's title and search rows, and under it the list
+// across the top with ccs's shared top line, and under it the list
 // (ccs's own pane, which then draws only the list: listOnly) beside the
 // session, with ccs's preview header in a thin pane over it. tmux's borders
 // stand in for ccs's rules. Sessions it can't
@@ -191,9 +191,12 @@ func (m model) borrowHeaderLines(cols int) []string {
 // chord ends: ccs's own pane is only the list, far too narrow for it.
 func (m model) borrowBandLines(cols int) []string {
 	cols = max(cols, 20)
+	if m.resizing {
+		return m.resizeHint(cols)
+	}
 	rows := m.topRows(cols)
-	if hint := m.chordHint(cols); m.chording() && len(hint) > 2 && len(rows) >= 2 {
-		rows = slices.Concat(rows[:2], hint[2:], rows[2:])
+	if hint := m.chordHint(cols); m.chording() && len(hint) > 1 {
+		rows = slices.Concat(rows[:1], hint[1:], rows[1:])
 	}
 	return rows
 }

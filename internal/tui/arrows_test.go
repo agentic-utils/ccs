@@ -57,7 +57,7 @@ func TestArrowsPassAHeldQuestion(t *testing.T) {
 			}
 			for _, k := range []tea.KeyType{tea.KeyEnter, tea.KeyRight} {
 				m = keyType(m, onto)
-				if m = keyType(m, k); !m.heldKeysActive() || !strings.Contains(strip2(m.View()), "keys: menu") {
+				if m = keyType(m, k); !m.heldKeysActive() {
 					t.Fatalf("%v goes in:\n%s", k, strip2(m.View()))
 				}
 				tick(5 * time.Second)
@@ -139,14 +139,14 @@ func key2(m model, msg tea.Msg) (model, tea.Cmd) {
 	return res.(model), cmd
 }
 
-// The message box says whether it has the keyboard, and so does the top row;
+// The message box says whether it has the keyboard, without repeating it on the top row;
 // Enter goes back into the one already selected.
 func TestTheMessageBoxSaysWhoHasTheKeys(t *testing.T) {
 	m := chatModel(t)
 	m.width, m.height = 140, 40
 	m.selectSession("live")
 	m = redraw(m)
-	if v := strip2(m.View()); !m.chatFocus || !strings.Contains(v, " esc list ──╯") && !strings.Contains(v, " esc list ") || !strings.Contains(topRow(m), "keys: message") {
+	if v := strip2(m.View()); !m.chatFocus || !strings.Contains(v, " esc list ──╯") && !strings.Contains(v, " esc list ") || strings.Contains(topRow(m), "keys: message") {
 		t.Fatalf("in the box:\n%s", v)
 	}
 	m = keyType(m, tea.KeyEsc)

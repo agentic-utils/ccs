@@ -1,41 +1,31 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
-	"github.com/agentic-utils/ccs/internal/transcript"
-	"github.com/charmbracelet/x/ansi"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 type agentReadings struct {
-	codex  *transcript.CodexLimits
-	recent map[string]bool
+	codex *transcript.CodexLimits
 }
 
 func readingsOf(items []listItem) agentReadings {
-	a := agentReadings{recent: map[string]bool{}}
-	cutoff := time.Now().Add(-7 * 24 * time.Hour)
+	var a agentReadings
 	for i := range items {
 		c := &items[i].conv
 		if r := c.CodexLimits; r != nil && (a.codex == nil || r.At.After(a.codex.At)) {
 			a.codex = r
 		}
-		kind := c.Kind
-		if kind == "" {
-			kind = "claude"
-		}
-		if !a.recent[kind] {
-			if at, e := time.Parse(time.RFC3339, c.LastTimestamp); e == nil && at.After(cutoff) {
-				a.recent[kind] = true
-			}
-		}
 	}
 	return a
 }
 
-// Share the newest observation across the header, launcher and usage
+// Share the newest observation across session details, launcher and usage
 // popup. A full usage report can include a rollout outside the search.
 func (m model) codexReading() *transcript.CodexLimits {
 	r := m.readings.codex
@@ -46,41 +36,37 @@ func (m model) codexReading() *transcript.CodexLimits {
 }
 
 type agentGauge struct {
-	name, span, reset, account string
-	p                          float64
+	p float64
 }
 
 func (m model) gauge(a launchAgent, now time.Time) agentGauge {
-	g := agentGauge{name: a.label, p: -1}
-	consider := func(span string, p float64, end time.Time) {
+	g := agentGauge{p: -1}
+	consider := func(p float64, end time.Time) {
 		if p > g.p && (end.IsZero() || end.After(now)) {
-			g.p, g.span = p, span
-			if !end.IsZero() {
-				g.reset = resetLabel(end.Format(time.RFC3339), now)
-			} else {
-				g.reset = ""
-			}
+			g.p = p
 		}
 	}
 	switch a.id {
 	case "claude":
-		g.account = m.account
 		for _, l := range m.allowance {
 			span := map[string]string{"session": "5h", "weekly_all": "week"}[l.Kind]
 			if span != "" {
 				end, _ := time.Parse(time.RFC3339, l.ResetsAt)
-				consider(span, l.Percent, end)
+				consider(l.Percent, end)
 			}
 		}
 	case transcript.KindCodex:
 		if r := m.codexReading(); r != nil {
 			for _, w := range r.Windows {
-				consider(w.Span(), *w.Used, time.Unix(w.Reset, 0))
+				if w.Used != nil {
+					consider(*w.Used, time.Unix(w.Reset, 0))
+				}
 			}
 		}
 	}
 	return g
 }
+
 func (g agentGauge) percent() string {
 	if g.p < 0 {
 		return "?"
@@ -92,70 +78,40 @@ func (g agentGauge) percent() string {
 	return fmt.Sprintf("\033[%sm%d%%\033[0m", code, int(g.p))
 }
 
-// agentSummary returns the rendered gauges and the Claude account's first
-// cell within them (-1 when hidden).
-func (m model) agentSummary(room int) (string, int) {
+func (m model) sessionUsage(c transcript.Conversation) string {
 	now := time.Now()
-	var gs []agentGauge
-	firstDroppable := 0
-	selected := "claude"
-	it := m.selectedItem()
-	if it != nil && it.conv.Kind != "" {
-		selected = it.conv.Kind
+	var parts []string
+	add := func(span string, p float64, end time.Time) {
+		if span == "" || !end.IsZero() && !end.After(now) {
+			return
+		}
+		part := span + " " + (agentGauge{p: p}).percent()
+		if !end.IsZero() {
+			part += " " + resetLabel(end.Format(time.RFC3339), now)
+		}
+		parts = append(parts, part)
 	}
-	agents := m.installedAgents
-	if agents == nil {
-		agents = launchAgents
-	}
-	for _, a := range agents {
-		g := m.gauge(a, now)
-		if g.p < 0 && !m.readings.recent[a.id] && !(a.id == "claude" && m.account != "") && !(a.id == "agy" && m.geminiLogin != "") {
-			continue
+	switch c.Kind {
+	case "", "claude":
+		o := sessions.ClaudeOwner(c)
+		if !o.Known() || o.Account+"/"+o.Org != m.allowanceKey {
+			return ""
 		}
-		if a.id == selected {
-			if it != nil {
-				firstDroppable = 1
-			}
-			gs = append([]agentGauge{g}, gs...)
-		} else {
-			gs = append(gs, g)
+		if errors.Is(m.allowanceErr, errAllowanceLogin) {
+			return "open Claude to see usage"
 		}
-	}
-	for level := 0; len(gs) > 0; level++ {
-		var parts []string
-		offset := -1
-		const sep = " · "
-		for _, g := range gs {
-			label := g.name
-			if level == 0 && g.account != "" {
-				offset = ansi.StringWidth(label + " ")
-				if len(parts) > 0 {
-					offset += ansi.StringWidth(strings.Join(parts, sep) + sep)
-				}
-				label += " " + g.account
-			}
-			if level < 3 && g.span != "" {
-				label += " " + g.span
-			}
-			label += " " + g.percent()
-			if level < 2 && g.p > 70 && g.reset != "" {
-				label += " " + g.reset
-			}
-			parts = append(parts, label)
+		for _, l := range m.allowance {
+			end, _ := time.Parse(time.RFC3339, l.ResetsAt)
+			add(map[string]string{"session": "5h", "weekly_all": "week"}[l.Kind], l.Percent, end)
 		}
-		s := strings.Join(parts, sep)
-		if ansi.StringWidth(s) <= room || level >= 3 && len(gs) == 1 {
-			return s, offset
-		}
-		if level >= 3 {
-			drop := len(gs) - 1 // keep the first gauge when it belongs to the selection
-			for i := drop - 1; i >= firstDroppable; i-- {
-				if gs[i].p < gs[drop].p {
-					drop = i
+	case transcript.KindCodex:
+		if r := m.codexReading(); r != nil {
+			for _, w := range r.Windows {
+				if w.Used != nil {
+					add(w.Span(), *w.Used, time.Unix(w.Reset, 0))
 				}
 			}
-			gs = slices.Delete(gs, drop, drop+1)
 		}
 	}
-	return "", -1
+	return strings.Join(parts, " · ")
 }

@@ -1133,7 +1133,20 @@ func (m model) prListTitle(name, counts, cue string) string {
 	if cue != "" && ansi.StringWidth(title+" · "+cue) <= m.width {
 		title += " · " + cue
 	}
-	return title + " · " + m.boardStatus(m.width, now) + "\033[0m"
+	// Leave room for help before adding optional refresh detail.
+	room := m.width - ansi.StringWidth(title) - 7
+	if room < 10 {
+		return title + "\033[0m"
+	}
+	return title + " · " + m.boardStatus(room-3, now) + "\033[0m"
+}
+
+func (m model) withHelp(title string) string {
+	gap := m.width - ansi.StringWidth(title) - 6
+	if gap < 1 {
+		return title
+	}
+	return title + strings.Repeat(" ", gap) + "\033[90m" + hints("?", "help") + "\033[0m"
 }
 
 // prScreenTitle is the title row.
@@ -1150,7 +1163,7 @@ func (m model) prScreenTitle() string {
 	if b := ghBackoff(time.Now()); len(b) > 0 {
 		title += " \033[33m· GitHub refusing: " + strings.Join(b, ", ") + "\033[0m"
 	}
-	return title
+	return m.withHelp(title)
 }
 
 // prScreenView draws the PR screen, or the needs-you screen in its place.
@@ -1610,6 +1623,10 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 			m.scrollSection(n, m.pageView(m.prPaneWidth(), m.prBodyRows()).inTop(msg.Y-sideHead-1))
 		}
 	case tea.MouseButtonLeft:
+		if msg.Y == 0 && msg.X >= m.width-6 && strings.HasSuffix(ansi.Strip(m.prScreenTitle()), "? help") && !m.chording() && !m.resizing {
+			m.helpOpen, m.helpScroll = true, 0
+			return m
+		}
 		if msg.Y < 2 || msg.X == lw {
 			return m
 		}

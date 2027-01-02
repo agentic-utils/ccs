@@ -337,31 +337,11 @@ func (m model) stepWaiting(dir int, passed []tabPast) (id string, tier int, ok b
 	return id, tier, true
 }
 
-// tabHint is the header's word for where Tab goes next: "needs you" for
-// the first four tiers, "PRs" once only the PR tiers are left, "" for none.
-// It is nextWaiting's tier without its walk of every session: which session
-// Tab would pick doesn't matter here, only whether any has a tier.
-func (m *model) tabHint() string {
-	needs, _, _, _ := m.liveNeeds()
-	return m.tabHintFor(needs)
-}
-
-func (m *model) tabHintFor(needs bool) string {
-	switch {
-	case needs:
-		return "needs you"
-	case m.anyOpenPR():
-		return "PRs"
-	}
-	return ""
-}
-
-// liveNeeds is whether any listed session is in Tab's first four tiers
-// (liveAttention), how many wait on a menu or prompt, and how many asked
+// liveNeeds counts how many wait on a menu or prompt, how many asked
 // something in their last message, and how many are stuck. Only running
 // sessions and those starting in their tab can be either, so it looks at
 // those alone, a few dozen at most, never the whole list.
-func (m *model) liveNeeds() (needs bool, waiting, asked, stuck int) {
+func (m *model) liveNeeds() (waiting, asked, stuck int) {
 	m.eachRunning(func(c transcript.Conversation) {
 		if m.waitSignal(c) == waitPrompt || m.launchStuck(c) {
 			waiting++
@@ -373,55 +353,8 @@ func (m *model) liveNeeds() (needs bool, waiting, asked, stuck int) {
 		case attentionStuck:
 			stuck++
 		}
-		needs = needs || a != attentionNone
 	})
-	return needs, waiting, asked, stuck
-}
-
-// openPRCache is what anyOpenPR found last: a session with an open PR, or
-// that there was none and what that was worked out from.
-type openPRCache struct {
-	id   string // a session that had one, looked at again each time
-	none bool   // no session had one, while key stands
-	key  openPRKey
-}
-
-// openPRKey is everything whether a session has an open PR depends on: the
-// rows (their own PRs), what github.PRsOf adds to them, and GitHub's answers.
-type openPRKey struct {
-	items itemsKey
-	prs   int    // m.prsGen
-	added uint64 // github.PRsGen
-}
-
-// anyOpenPR: some listed session is in one of Tab's PR tiers. The one found
-// last nearly always still is, and is looked at afresh each time, so a
-// merge or a dropped claim is never missed; only when it no longer has an
-// open PR are the rest looked through, and finding none stands until a row,
-// a claim or an answer changes.
-func (m *model) anyOpenPR() bool {
-	c := m.openPR
-	if c == nil { // a model not built by initialModel
-		c = &openPRCache{}
-	}
-	if c.id != "" {
-		if i, ok := m.itemAt(c.id); ok && m.prAttention(m.items[i].conv) != attentionNone {
-			return true
-		}
-	}
-	key := openPRKey{m.itemsKey(), m.prsGen, github.PRsGen()}
-	if c.none && c.key == key {
-		return false
-	}
-	*c = openPRCache{}
-	for i := range m.items {
-		if m.prAttention(m.items[i].conv) != attentionNone {
-			c.id = m.items[i].conv.SessionID
-			return true
-		}
-	}
-	c.none, c.key = true, key
-	return false
+	return waiting, asked, stuck
 }
 
 // headerCounts is what the header says about sessions needing you, worked
@@ -429,7 +362,6 @@ func (m *model) anyOpenPR() bool {
 // frame.
 type headerCounts struct {
 	valid   bool
-	hint    string // tabHint
 	waiting int    // waitingCount
 	asked   int    // sessions whose last message asks something
 	stuck   int    // sessions stopped by an error or stuck (stuck.go)
@@ -439,8 +371,8 @@ type headerCounts struct {
 
 // noteHeader works out the header's counts for the model as it is now.
 func (m *model) noteHeader() {
-	needs, waiting, asked, stuck := m.liveNeeds()
-	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting, asked: asked, stuck: stuck, login: m.loginNote()}
+	waiting, asked, stuck := m.liveNeeds()
+	m.hdr = headerCounts{valid: true, waiting: waiting, asked: asked, stuck: stuck, login: m.loginNote()}
 	if waiting+asked+stuck == 0 {
 		m.hdr.prs = m.needsPRs()
 	}
@@ -465,14 +397,6 @@ func (m model) headerPRs() int {
 	return m.needsPRs()
 }
 
-// headerHint is tabHint as of the last Update, or now before any.
-func (m model) headerHint() string {
-	if m.hdr.valid {
-		return m.hdr.hint
-	}
-	return m.tabHint()
-}
-
 // headerWaiting is waitingCount as of the last Update, or now before any.
 func (m model) headerWaiting() int {
 	if m.hdr.valid {
@@ -487,7 +411,7 @@ func (m model) headerAsked() int {
 	if m.hdr.valid {
 		return m.hdr.asked
 	}
-	_, _, n, _ := m.liveNeeds()
+	_, n, _ := m.liveNeeds()
 	return n
 }
 
@@ -497,7 +421,7 @@ func (m model) headerStuck() int {
 	if m.hdr.valid {
 		return m.hdr.stuck
 	}
-	_, _, _, n := m.liveNeeds()
+	_, _, n := m.liveNeeds()
 	return n
 }
 
@@ -511,7 +435,7 @@ func (m model) anyWaiting() bool {
 // waitingCount is how many live sessions wait on a menu or prompt, for the
 // header (a dim ? guess isn't counted).
 func (m *model) waitingCount() int {
-	_, n, _, _ := m.liveNeeds()
+	n, _, _ := m.liveNeeds()
 	return n
 }
 

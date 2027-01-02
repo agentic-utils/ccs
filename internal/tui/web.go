@@ -113,7 +113,7 @@ const (
 	webMinCols     = 40  // full page, including the list
 	webMinPaneCols = 20  // the list and pane each need their own minimum
 	webMaxCols     = 240
-	webMaxTopCols  = 600 // the title and search rows span the whole page, a wide browser's included
+	webMaxTopCols  = 600 // the shared top line spans the whole page, a wide browser's included
 )
 
 // webSend hands a message to the running program; set by Main, nil in tests
@@ -464,7 +464,7 @@ type (
 		clock int64 // frameClock: a busy session's spinner and time move without a message
 		force bool
 		// The page's own size in cells: topCols across the whole page (the
-		// title and search rows), paneCols across the conversation (its
+		// shared top line), paneCols across the conversation (its
 		// summary line, details and the status line under it), listCols
 		// across the list column, which the page sizes to exactly that many
 		// cells so every row and the selection bar reach its divider. The
@@ -520,8 +520,8 @@ type webSnap struct {
 	listCols int
 	gen      uint64
 	clock    int64
-	top      []string // the title and search rows, or a pending chord's keys
-	acct     [2]int   // the account email's columns [start, end) on top's second row, a click opening ^T U; zero when it can't be
+	top      []string // the shared top line, or a pending chord's keys
+
 	rows     []webRowSnap
 	sel      string
 	conv     *transcript.Conversation // the selected conversation, drawn at the page's width
@@ -607,14 +607,9 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		m.width = topCols
 		s.top = m.resizeHint(topCols)
 	} else if m.chording() {
-		s.top = m.chordHint(max(topCols, 80))
+		s.top = m.chordHint(max(topCols, 40))
 	} else if topCols > 0 {
 		s.top = m.topRows(topCols)
-		mm := m
-		mm.width = topCols
-		if start, end, ok := mm.accountSpan(); ok && cswapPath() != "" {
-			s.acct = [2]int{start, end}
-		}
 	}
 	listCols := webListCols
 	if req.listCols > 0 {
@@ -1226,11 +1221,11 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 
 // webPage is a snapshot as the page reads it: HTML for every drawn line.
 type webPage struct {
-	Focus    string    `json:"focus"`
-	Tabs     []webTab  `json:"tabs,omitempty"`
-	ListCols int       `json:"listCols"`
-	Top      []string  `json:"top"`
-	Acct     []int     `json:"acct,omitempty"` // the account email's columns on Top's second row
+	Focus    string   `json:"focus"`
+	Tabs     []webTab `json:"tabs,omitempty"`
+	ListCols int      `json:"listCols"`
+	Top      []string `json:"top"`
+
 	Rows     []webRow  `json:"rows"`
 	Sel      string    `json:"sel"`
 	Head     []string  `json:"head"`
@@ -1301,9 +1296,7 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 	p.BoxName = snap.boxName
 	p.Tabs = snap.tabs
 	p.Top = ansiLines(snap.top)
-	if snap.acct[1] > snap.acct[0] {
-		p.Acct = snap.acct[:]
-	}
+
 	for _, r := range snap.rows {
 		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Stick: r.stick, Sel: r.sel}
 		for _, line := range r.lines {

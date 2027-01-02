@@ -47,7 +47,7 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - Each image upload carries the SHA-256 fingerprint of the caption just accepted by `/draft` in `X-CCS-Draft`. CCS checks it before adding the marker at the end. The page waits for that marker before saving further edits and recognises it if a snapshot arrives before the upload reply.
 - Input is key presses: `webKeyMsg` becomes the `tea.KeyMsg` at the top of `Update` (see 1), plus `webSelectMsg` (`selectSession`), `webFoldMsg` (`toggleFold`), `webSendMsg` (the text into `chatInput`, then the box's own Enter) and `webImageMsg` (`attachImage`; the page posts pasted and dropped images alike through `/image`), in `updateWeb`.
   - (1) `parseWebKey` from bubbletea's own names, `webRefusedKeys` ctrl+c only: ctrl+z is ^Z undo, since raw mode makes it a key and ccs never returns `tea.Suspend`
-- Clicks the TUI answers go as the key that does the same: the summary line (head's first) presses ^X F, and the account email (`webSnap.acct`, from `accountSpan` at the page's width, only with cswap) ^T U
+- Clicking the summary toggles ^X F. The page uses the same top line and expanded session usage as the terminal.
 - links are `<a>`s and the wheel scrolls each pane natively.
 - A double-click sends a separate Enter tagged with the row that was clicked. Only that row with the list active can accept it. A review, question or confirmation still accepts a deliberate keyboard Enter.
 - The page's theme is the system's or the footer button's pick (`data-theme`, localStorage).

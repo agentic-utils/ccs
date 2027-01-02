@@ -141,7 +141,7 @@ func TestHeldPaneAnswersAPermission(t *testing.T) {
 		t.Fatalf("gone into, the held prompt has the keys: active %v chat %v", m.heldKeysActive(), m.chatFocus)
 	}
 	v := strip2(m.View())
-	for _, want := range []string{"Bash · permission", "make deploy", "❯ 1. Yes", "2. Yes, and don't ask again for Bash(make deploy)", "3. No, and tell Claude what to do differently", "enter send", "a yes", "keys: menu"} {
+	for _, want := range []string{"Bash · permission", "make deploy", "❯ 1. Yes", "2. Yes, and don't ask again for Bash(make deploy)", "3. No, and tell Claude what to do differently", "enter send", "a yes"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("the pane lacks %q:\n%s", want, v)
 		}

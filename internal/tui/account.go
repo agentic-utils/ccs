@@ -30,7 +30,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/usage"
 )
 
-// The search row's account and allowance, and the account switcher (^T U).
+// The Claude login and allowance, and the account switcher (^T U).
 
 // ---- allowance (GET /api/oauth/usage, the same numbers `/usage` shows) ----
 
@@ -54,12 +54,11 @@ type allowanceLimit struct {
 }
 
 type allowanceMsg struct {
-	limits    []allowanceLimit
-	err       error
-	account   string
-	key       string
-	gemini    string
-	installed []launchAgent
+	limits  []allowanceLimit
+	err     error
+	account string
+	key     string
+	gemini  string
 }
 
 // Keep the identity and display label together. Two organisations can
@@ -268,7 +267,7 @@ func (m *model) allowanceCmd() tea.Cmd {
 		if g == sessions.Unknown {
 			g = ""
 		}
-		out.gemini, out.installed = g, availableAgents()
+		out.gemini = g
 		return out
 	}
 }
@@ -587,36 +586,19 @@ func (m model) acctPopup() string {
 		Render(strings.Join(lines, "\n"))
 }
 
-// searchRowParts splits the search row into the search box plus padding, the
-// account/allowance summary, and the match count, so a click can tell where
-// the account email is.
-func (m model) searchRowParts() (prefix, usage, count string) {
-	prefix, usage, count, _ = m.searchRowLayout()
-	return
-}
-
-func (m model) searchRowLayout() (prefix, usage, count string, offset int) {
+func (m model) searchRowParts() (prefix, hint, count string) {
 	count = fmt.Sprintf("(%d/%d)", len(m.filtered), len(m.items))
-	usage, offset = m.agentSummary(m.width - 49 - len(count))
-	if usage == "" && errors.Is(m.allowanceErr, errAllowanceLogin) {
-		usage = "open Claude to see usage"
-	}
-	if hint := m.filterHint(m.width - 2 - 2 - 40 - len(count) - 1 - 3); hint != "" {
-		offset = -1
-		usage = hint // in the account's place while a filter's value is typed
-	}
-	if room := m.width - 2 - 2 - 40 - len(count) - 2 - 3; lipgloss.Width(usage) > room { // the count stays whole
-		usage = ansi.Truncate(usage, max(room, 0), "…")
-	}
-	if usage != "" {
-		usage += "   "
-	}
-	pad := m.width - 2 - 2 - 40 - lipgloss.Width(usage) - len(count) - 1 // 2 for indent, 2 for "> ", 40 for textInput, -1 to shift left
 	search := m.textInput
+	search.Width = min(40, max(8, m.width-len(count)-24))
 	if !m.searchHasKeys() {
-		search.Blur() // typing goes to a message box or a held menu; one cursor on screen
+		search.Blur()
 	}
-	return "  " + search.View() + strings.Repeat(" ", max(pad, 1)), usage, count, offset
+	prefix = search.View()
+	room := m.width - lipgloss.Width(prefix) - len(count)
+	if hint = m.filterHint(room - 4); hint != "" {
+		hint += "   "
+	}
+	return prefix + strings.Repeat(" ", max(1, room-lipgloss.Width(hint))), hint, count
 }
 
 // filterHint is the values a search filter takes while its value is being
@@ -652,20 +634,6 @@ func (m model) filterHint(w int) string {
 // while the message box or a question has the keys.
 func (m model) searchHasKeys() bool {
 	return !m.tabQuestion() && !m.chatFocus && !m.heldKeysActive()
-}
-
-// accountSpan is the screen columns [start, end) of the account email in the
-// search row, or ok=false when it isn't shown.
-func (m model) accountSpan() (start, end int, ok bool) {
-	if m.account == "" || m.prompting() {
-		return 0, 0, false
-	}
-	prefix, _, _, offset := m.searchRowLayout()
-	if offset < 0 {
-		return 0, 0, false
-	}
-	start = lipgloss.Width(prefix) + offset
-	return start, start + lipgloss.Width(m.account), true
 }
 
 // resetLabel is a reset time as "ends 14:10" today or "ends Mon 09:00".

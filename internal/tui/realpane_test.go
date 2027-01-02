@@ -196,11 +196,11 @@ func TestRealPaneSplitsCCSsScreenAcrossThePanes(t *testing.T) {
 	f.mu.Lock()
 	band, header, bandRows, rows := strip2(strings.Join(f.band, "\n")), f.header, f.bandRows, f.rows
 	f.mu.Unlock()
-	if !strings.Contains(band, "ccs") || !strings.Contains(band, "coding cli sessions") {
+	if !strings.Contains(band, "ccs") || !strings.Contains(band, "sessions 2") {
 		t.Errorf("band = %q, want ccs's title row", band)
 	}
-	if !strings.Contains(band, "/") || len(strings.Split(band, "\n")) < 2 {
-		t.Errorf("band = %q, want the search row under the title", band)
+	if bandRows != 1 {
+		t.Errorf("band = %q, want one title row", band)
 	}
 	if bandRows != len(f.band) || rows != len(header) {
 		t.Errorf("rows set band %d header %d, drawn %d and %d", bandRows, rows, len(f.band), len(header))
@@ -334,7 +334,7 @@ func TestRealPaneSaysWhyThereIsNone(t *testing.T) {
 	m, cmd := useSetting(m, "p")
 	m = drive(m, cmd)
 	band := strip2(strings.Join(m.borrowBandLines(190), "\n"))
-	if !strings.Contains(band, "enter into its pane") || !strings.Contains(band, "^T C real pane on") {
+	if strings.Contains(band, "enter into its pane") || !strings.Contains(band, "^T C real pane on") {
 		t.Errorf("shown: %q", band)
 	}
 	m.borrowShown = ""

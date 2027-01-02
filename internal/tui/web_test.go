@@ -765,7 +765,7 @@ func TestWebListRowsShareOneGrid(t *testing.T) {
 }
 
 // The page is drawn at its own width, sent with the stream, not the
-// terminal's: the title and search rows across the page, the summary line
+// terminal's: the shared top line across the page, the summary line
 // across the conversation pane. The terminal's own frame doesn't change.
 // The list column is sized to whole cells by the page (fitList), and every
 // row, the selected one's bar included, is drawn exactly that many cells
@@ -850,8 +850,8 @@ func TestWebDrawsAtThePagesWidth(t *testing.T) {
 	if !strings.Contains(js, `head.addEventListener("click"`) || !strings.Contains(js, `press(["ctrl+x", "f"])`) {
 		t.Fatal("a click on the summary line must show or hide the details")
 	}
-	if !strings.Contains(js, `press(["ctrl+t", "u"])`) {
-		t.Fatal("a click on the account email must open the account switcher")
+	if strings.Contains(js, "s.acct") {
+		t.Fatal("obsolete account click target")
 	}
 	css := string(webAppCSS)
 	for _, id := range []string{"header#top {", "#head {", "#body {", "#bottom {"} {

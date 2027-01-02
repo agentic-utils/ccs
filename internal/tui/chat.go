@@ -182,7 +182,7 @@ func (m model) chatAsk() []string {
 	}
 	if h, _, held := m.heldOnPane(); held {
 		if m.heldTooShort() {
-			return heldBox([]string{ansi.Truncate("Resize to answer · ^X O open tab", max(m.heldInner(), 1), "…")}, m.paneWidth(), m.heldKeysActive())
+			return heldBox([]string{ansi.Truncate("Resize to answer · esc list · ^X O open tab", max(m.heldInner(), 1), "…")}, m.paneWidth(), m.heldKeysActive())
 		}
 		inner, bar := m.heldInside(h)
 		box := heldBox(inner, m.paneWidth(), m.heldKeysActive())

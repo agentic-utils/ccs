@@ -258,8 +258,8 @@ func TestViewRendering(t *testing.T) {
 	if !strings.Contains(output, "ccs") {
 		t.Error("output should contain 'ccs' title")
 	}
-	if !strings.Contains(output, "type to search") {
-		t.Error("output should contain search prompt")
+	if strings.Contains(output, "type to search") {
+		t.Error("output should not contain search prompt")
 	}
 	if !strings.Contains(output, "/test/project") {
 		t.Error("output should contain project path in preview")
@@ -605,7 +605,7 @@ func TestHelpPopup(t *testing.T) {
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.width, m.height = 120, 100 // tall enough that the popup doesn't scroll (TestHelpPopupScrollsToEveryShortcut scrolls it)
 	v := strip2(m.View())
-	if !strings.Contains(v, "? help  ^C quit") || strings.Contains(v, "HITS") || strings.Contains(v, "prune") {
+	if !strings.Contains(v, "? help") || strings.Contains(v, "HITS") || strings.Contains(v, "prune") {
 		t.Errorf("header should list only the essentials:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
@@ -665,8 +665,8 @@ func TestHeaderNeverWraps(t *testing.T) {
 			t.Errorf("width %d: header is %d wide: %q", w, got, strip2(first))
 		}
 		plain := strip2(first)
-		if w >= 70 && (!strings.Contains(plain, "? help") || !strings.Contains(plain, "^C quit")) {
-			t.Errorf("width %d: help and quit should stay: %q", w, plain)
+		if w >= 70 && (!strings.Contains(plain, "? help") || strings.Contains(plain, "^C quit")) {
+			t.Errorf("width %d: only help should stay: %q", w, plain)
 		}
 	}
 }
@@ -1093,14 +1093,14 @@ func TestHeaderTogglesGreyWithOnGreen(t *testing.T) {
 	m.autoFocus, m.autoFocusTarget, m.autoUpdate = true, focusCCS, false
 	head := strings.Split(m.View(), "\n")[0]
 	plain := strip2(head)
-	if !strings.HasSuffix(plain, "^T F commands  ? help  ^C quit") {
+	if !strings.HasSuffix(plain, "? help") {
 		t.Errorf("the toggles sit on the right, before the key hints: %q", plain)
 	}
 	if strings.Contains(head, "auto-focus: \033[32mccs\033[90m") || strings.Contains(head, "\033[33m^") {
 		t.Errorf("only an on state is green, the rest grey: %q", head)
 	}
 	m.width = 70 // the toggles go before the title is cut
-	if plain := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(plain, "auto-focus") || !strings.Contains(plain, "coding cli sessions") {
+	if plain := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(plain, "auto-focus") || !strings.Contains(plain, "sessions 0") {
 		t.Errorf("a narrow header drops the toggles first: %q", plain)
 	}
 }
@@ -1133,7 +1133,7 @@ func TestQuestionMarkHelpOnlyOnAnEmptySearch(t *testing.T) {
 	if m, _ = key(m, q); m.helpOpen || m.textInput.Value() != "why?" {
 		t.Errorf("with a search typed, ? is text: help=%v search=%q", m.helpOpen, m.textInput.Value())
 	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "^T F commands  ? help  ^C quit") || strings.Contains(head, "^T G") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "> why?") || strings.Contains(head, "^T G") {
 		t.Errorf("header keys: %q", head)
 	}
 }
